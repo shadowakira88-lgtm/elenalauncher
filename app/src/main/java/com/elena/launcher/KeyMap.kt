@@ -4,9 +4,29 @@ import android.view.KeyEvent
 
 /** Tindakan launcher yang boleh dipetakan ke butang keypad / gamepad. */
 object KeyMap {
-    val ACTIONS = arrayOf("back", "settings", "vr", "menu", "wifi", "pgup", "pgdn", "top")
+    val ACTIONS = arrayOf(
+        "up", "down", "left", "right", "select",
+        "back", "settings", "vr", "menu", "wifi", "pgup", "pgdn", "top"
+    )
+
+    /** Tindakan navigasi (D-pad). Boleh dipetakan ke mana-mana butang selain butang sistem. */
+    val NAV = setOf("up", "down", "left", "right", "select")
+
+    /** Kod D-pad sebenar yang dihantar bagi setiap tindakan navigasi. */
+    val NAV_CODE = mapOf(
+        "up" to KeyEvent.KEYCODE_DPAD_UP,
+        "down" to KeyEvent.KEYCODE_DPAD_DOWN,
+        "left" to KeyEvent.KEYCODE_DPAD_LEFT,
+        "right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+        "select" to KeyEvent.KEYCODE_DPAD_CENTER
+    )
 
     val TITLES = mapOf(
+        "up" to "D-pad up",
+        "down" to "D-pad down",
+        "left" to "D-pad left",
+        "right" to "D-pad right",
+        "select" to "OK / select",
         "back" to "Back",
         "settings" to "Open settings",
         "vr" to "Toggle VR mode",
@@ -18,6 +38,11 @@ object KeyMap {
     )
 
     val DEFAULTS = mapOf(
+        "up" to 0,
+        "down" to 0,
+        "left" to 0,
+        "right" to 0,
+        "select" to 0,
         "back" to KeyEvent.KEYCODE_BUTTON_B,
         "settings" to KeyEvent.KEYCODE_BUTTON_START,
         "vr" to KeyEvent.KEYCODE_BUTTON_SELECT,
@@ -28,17 +53,24 @@ object KeyMap {
         "top" to 0
     )
 
-    private val RESERVED = setOf(
-        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-        KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A,
+    private val SYSTEM = setOf(
         KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME,
         KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_APP_SWITCH
     )
 
-    /** Butang navigasi asas tidak boleh dipetakan semula supaya tidak terkunci. */
-    fun reserved(code: Int): Boolean = code in RESERVED
+    private val NATIVE_NAV = setOf(
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A
+    )
+
+    /**
+     * Butang sistem tidak boleh dipetakan. Butang navigasi asli (D-pad, A, Enter) hanya boleh
+     * ditetapkan semula melalui tindakan D-pad / OK, supaya pengguna tidak terkunci.
+     */
+    fun reserved(code: Int, action: String): Boolean =
+        code in SYSTEM || (action !in NAV && code in NATIVE_NAV)
 
     fun actionFor(prefs: Prefs, code: Int): String? {
         if (code == 0) return null

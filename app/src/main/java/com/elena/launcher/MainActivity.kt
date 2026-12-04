@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private var updateChip: LinearLayout? = null
     private var updateInfo: Updater.Info? = null
     private var downloaded: File? = null
+    private var downloadedTag = ""
     private var stickCode = 0
     private var stickMs = 0L
 
@@ -203,6 +204,16 @@ class MainActivity : Activity() {
         var act: String? = KeyMap.actionFor(prefs, e.keyCode)
         if (act == null && e.keyCode == KeyEvent.KEYCODE_MENU) act = "menu"
         if (act != null) {
+            val navCode = KeyMap.NAV_CODE[act]
+            if (navCode != null) {
+                // Butang yang dipetakan sebagai D-pad / OK dihantar sebagai kekunci D-pad sebenar.
+                if (act == "select") {
+                    super.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, navCode, e.repeatCount))
+                } else if (e.action == KeyEvent.ACTION_DOWN) {
+                    injectKey(navCode)
+                }
+                return true
+            }
             val onDown = act == "pgup" || act == "pgdn"
             if (onDown && e.action == KeyEvent.ACTION_DOWN) {
                 perform(act)
@@ -215,8 +226,8 @@ class MainActivity : Activity() {
     }
 
     private fun handleCapture(action: String, code: Int) {
-        if (KeyMap.reserved(code)) {
-            say("That button is reserved for navigation. Press another one.")
+        if (KeyMap.reserved(code, action)) {
+            say("That button cannot be used for this action. Press another one.")
             return
         }
         for (a in KeyMap.ACTIONS) {
@@ -247,9 +258,10 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Hantar kekunci terus ke sistem (tanpa melalui pemetaan) supaya tiada gelung. */
     private fun injectKey(code: Int) {
-        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
     }
 
     private fun scrollTop() {
@@ -848,12 +860,16 @@ class MainActivity : Activity() {
         page("Keypad mapping") {
             val tip = lbl(
                 "Tap an action, then press the gamepad or keypad button you want. " +
-                    "D-pad, A / OK and Back always navigate and cannot be remapped.", 12f, T.sub
+                    "D-pad and OK rows are optional: leave them on Default to use the normal D-pad, " +
+                    "or assign any other button to act as D-pad. Back, Home and Power cannot be remapped.", 12f, T.sub
             )
             tip.setPadding(dp(4), 0, 0, dp(8))
             addView(tip)
             for (a in KeyMap.ACTIONS) {
-                addView(row(KeyMap.TITLES[a] ?: a, { KeyMap.keyName(prefs.keyFor(a)) }) {
+                addView(row(KeyMap.TITLES[a] ?: a, {
+                    val c = prefs.keyFor(a)
+                    if (c == 0 && a in KeyMap.NAV) "Default" else KeyMap.keyName(c)
+                }) {
                     captureAction = a
                     push(captureScreen(a))
                 })
@@ -1268,7 +1284,7 @@ class MainActivity : Activity() {
             addV(btn("Check for updates") { checkUpdate(status, install) })
             addV(install)
         }
-    })
+    }, onLeave = { Updater.listener = null })
 
     private fun checkUpdate(status: TextView, install: View) {
         status.text = "Checking…"
@@ -1294,13 +1310,21 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun startInstall(status: TextView, f: File) {
+        Updater.listener = { msg -> status.text = msg }
+        if (MirrorService.running) MirrorService.stop(this)
+        if (Updater.install(this, f)) {
+            status.text = "Installing… confirm the system prompt if it appears."
+        } else {
+            status.text = "Allow \"Install unknown apps\" for Elena, then tap again."
+        }
+    }
+
     private fun doInstall(status: TextView) {
         val info = updateInfo ?: return
         val have = downloaded
-        if (have != null && have.exists()) {
-            if (!Updater.install(this, have)) {
-                status.text = "Allow \"Install unknown apps\" for Elena, then tap again."
-            }
+        if (have != null && have.exists() && downloadedTag == info.tag) {
+            startInstall(status, have)
             return
         }
         status.text = "Downloading 0%"
@@ -1310,12 +1334,8 @@ class MainActivity : Activity() {
                     runOnUiThread { status.text = "Downloading $p%" }
                 }
                 downloaded = f
-                runOnUiThread {
-                    status.text = "Done. Opening the installer…"
-                    if (!Updater.install(this, f)) {
-                        status.text = "Allow \"Install unknown apps\" for Elena, then tap again."
-                    }
-                }
+                downloadedTag = info.tag
+                runOnUiThread { startInstall(status, f) }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "Download failed: " + (e.message ?: "error") }
             }

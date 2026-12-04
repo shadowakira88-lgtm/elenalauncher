@@ -1,8 +1,11 @@
 package com.elena.launcher
 
 import android.app.Activity
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.os.Build
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -17,6 +20,12 @@ object Updater {
     private const val REPO = "shadowakira88-lgtm/elenalauncher"
 
     class Info(val code: Int, val tag: String, val url: String)
+
+    const val ACTION = "com.elena.launcher.INSTALL_RESULT"
+
+    /** Dipanggil (thread utama) bila ada status pemasangan untuk dipaparkan. */
+    @Volatile
+    var listener: ((String) -> Unit)? = null
 
     /** Pulangkan release terbaharu, atau null jika tiada APK. Baling exception jika rangkaian gagal. */
     fun latest(): Info? {
@@ -94,11 +103,46 @@ object Updater {
             )
             return false
         }
-        val uri = FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", f)
-        val i = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        act.startActivity(i)
+        try {
+            installSession(act, f)
+        } catch (e: Exception) {
+            // Jalan terakhir: pemasang sistem biasa.
+            val uri = FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", f)
+            val i = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            act.startActivity(i)
+        }
         return true
+    }
+
+    /**
+     * Pasang melalui PackageInstaller session: sistem yang gantikan apl di latar belakang,
+     * jadi tiada skrin pemasang yang tergantung bila apl sendiri sedang berjalan.
+     */
+    private fun installSession(ctx: Context, apk: File) {
+        val installer = ctx.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(ctx.packageName)
+        val id = installer.createSession(params)
+        val session = installer.openSession(id)
+        try {
+            apk.inputStream().use { input ->
+                session.openWrite("ElenaLauncher.apk", 0, apk.length()).use { out ->
+                    input.copyTo(out)
+                    session.fsync(out)
+                }
+            }
+            val i = Intent(ctx, InstallReceiver::class.java).setAction(ACTION)
+            var flags = PendingIntent.FLAG_UPDATE_CURRENT
+            if (Build.VERSION.SDK_INT >= 31) flags = flags or PendingIntent.FLAG_MUTABLE
+            val pi = PendingIntent.getBroadcast(ctx, id, i, flags)
+            session.commit(pi.intentSender)
+        } catch (e: Exception) {
+            session.abandon()
+            throw e
+        } finally {
+            session.close()
+        }
     }
 }
