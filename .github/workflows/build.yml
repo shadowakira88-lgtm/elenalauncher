@@ -1,0 +1,54 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build release APK
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Show compile errors as annotations
+        if: failure()
+        run: |
+          msg=$(grep -E "^e: |error:|What went wrong|Execution failed|Could not " -A3 build.log | head -60 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Build gagal::${msg}"
+
+      - name: Prepare APK
+        run: cp app/build/outputs/apk/release/app-release.apk ElenaLauncher.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ElenaLauncher
+          path: ElenaLauncher.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Elena Launcher 1.0.${{ github.run_number }}
+          body: "Build ${{ github.run_number }} — muat turun ElenaLauncher.apk dan pasang."
+          files: ElenaLauncher.apk
+          make_latest: true
