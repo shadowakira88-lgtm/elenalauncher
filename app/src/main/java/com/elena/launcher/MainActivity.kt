@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
@@ -77,6 +78,12 @@ class MainActivity : Activity() {
     private var updateInfo: Updater.Info? = null
     private var downloaded: File? = null
     private var downloadedTag = ""
+    private var homeHeld = false
+    private val hintRunnable = Runnable { say("Keep holding to exit Elena Launcher…") }
+    private val exitRunnable = Runnable {
+        homeHeld = true
+        exitLauncher()
+    }
     private var stickCode = 0
     private var stickMs = 0L
 
@@ -172,14 +179,78 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // Tekan butang Home: balik ke skrin utama.
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
-            while (stack.size > 1) stack.removeAt(stack.size - 1)
-            previewVr = false
-            captureAction = null
-            applyVr()
-            render()
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) goHomePage()
+    }
+
+    /** Pergi ke halaman utama Elena Launcher (tutup semua tetapan / skrin yang terbuka). */
+    private fun goHomePage() {
+        while (stack.size > 1) stack.removeAt(stack.size - 1).onLeave?.invoke()
+        previewVr = false
+        captureAction = null
+        applyVr()
+        render()
+        ui.postDelayed({
+            appsRv?.scrollToPosition(0)
+            focusHome()
+        }, 150)
+    }
+
+    /** Keluar ke launcher lain (tanpa menukar launcher lalai). */
+    private fun exitLauncher() {
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val others = packageManager.queryIntentActivities(homeIntent, 0)
+            .filter { it.activityInfo.packageName != packageName }
+        if (others.isEmpty()) {
+            say("No other launcher found")
+            moveTaskToBack(true)
+        } else if (others.size == 1) {
+            openOtherHome(others[0])
+        } else {
+            push(exitPickerScreen(others))
         }
     }
+
+    private fun openOtherHome(ri: ResolveInfo) {
+        try {
+            val i = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME)
+                .setClassName(ri.activityInfo.packageName, ri.activityInfo.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+            finishAndRemoveTask()
+        } catch (e: Exception) {
+            say("Could not open that launcher")
+        }
+    }
+
+    private fun exitPickerScreen(list: List<ResolveInfo>): Screen = Screen({
+        page("Exit to which launcher?") {
+            val tip = lbl(
+                "Elena Launcher stays the default, so pressing Home brings you back here. " +
+                    "To remove it as default, use the last row.", 12f, T.sub
+            )
+            tip.setPadding(dp(4), 0, 0, dp(8))
+            addView(tip)
+            for (ri in list) {
+                val r = rowBase()
+                val ic = ImageView(this@MainActivity)
+                ic.setImageDrawable(ri.loadIcon(packageManager))
+                r.addView(ic, LinearLayout.LayoutParams(dp(32), dp(32)))
+                val t = lbl(ri.loadLabel(packageManager).toString(), 15f)
+                t.setPadding(dp(12), 0, 0, 0)
+                r.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
+                r.setOnClickListener { openOtherHome(ri) }
+                addView(r)
+            }
+            addView(row("Change default launcher in Android settings", { "" }) {
+                try {
+                    startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                } catch (e: Exception) {
+                    say("Open Android Settings > Apps > Default apps > Home app")
+                }
+            })
+        }
+    })
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -211,6 +282,24 @@ class MainActivity : Activity() {
                     super.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, navCode, e.repeatCount))
                 } else if (e.action == KeyEvent.ACTION_DOWN) {
                     injectKey(navCode)
+                }
+                return true
+            }
+            if (act == "home") {
+                // Tekan sekejap = halaman utama Elena; tahan 5 saat = keluar dari Elena Launcher.
+                if (e.action == KeyEvent.ACTION_DOWN) {
+                    if (e.repeatCount == 0) {
+                        homeHeld = false
+                        ui.removeCallbacks(hintRunnable)
+                        ui.removeCallbacks(exitRunnable)
+                        ui.postDelayed(hintRunnable, 1000)
+                        ui.postDelayed(exitRunnable, 5000)
+                    }
+                } else if (e.action == KeyEvent.ACTION_UP) {
+                    ui.removeCallbacks(hintRunnable)
+                    ui.removeCallbacks(exitRunnable)
+                    if (!homeHeld) goHomePage()
+                    homeHeld = false
                 }
                 return true
             }
@@ -817,6 +906,11 @@ class MainActivity : Activity() {
                 } catch (e: Exception) {
                     say("Open Android Settings > Apps > Default apps > Home app")
                 }
+            })
+            addView(row("Exit Elena Launcher", { "" }) {
+                push(confirmScreen("Exit Elena Launcher?", "Switches to another launcher. Press Home to come back.", "Exit") {
+                    exitLauncher()
+                })
             })
             addView(row("Android settings", { "" }) { startActivity(Intent(Settings.ACTION_SETTINGS)) })
             val about = lbl("Elena Launcher v" + BuildConfig.VERSION_NAME, 12f, T.sub)

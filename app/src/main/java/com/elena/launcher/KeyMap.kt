@@ -6,7 +6,7 @@ import android.view.KeyEvent
 object KeyMap {
     val ACTIONS = arrayOf(
         "up", "down", "left", "right", "select",
-        "back", "settings", "vr", "menu", "wifi", "pgup", "pgdn", "top"
+        "back", "home", "settings", "vr", "menu", "wifi", "pgup", "pgdn", "top"
     )
 
     /** Tindakan navigasi (D-pad). Boleh dipetakan ke mana-mana butang selain butang sistem. */
@@ -28,6 +28,7 @@ object KeyMap {
         "right" to "D-pad right",
         "select" to "OK / select",
         "back" to "Back",
+        "home" to "Home (hold 5 s to exit launcher)",
         "settings" to "Open settings",
         "vr" to "Toggle VR mode",
         "menu" to "App menu (on focused app)",
@@ -44,6 +45,7 @@ object KeyMap {
         "right" to 0,
         "select" to 0,
         "back" to KeyEvent.KEYCODE_BUTTON_B,
+        "home" to KeyEvent.KEYCODE_BUTTON_MODE,
         "settings" to KeyEvent.KEYCODE_BUTTON_START,
         "vr" to KeyEvent.KEYCODE_BUTTON_SELECT,
         "menu" to KeyEvent.KEYCODE_BUTTON_Y,
