@@ -9,14 +9,18 @@ import android.view.View
 import android.view.ViewGroup
 
 object VrMath {
-    val NAMES = arrayOf("Penuh", "16:9", "4:3", "1:1")
-    private val RATIOS = floatArrayOf(0f, 16f / 9f, 4f / 3f, 1f)
+    val NAMES = arrayOf(
+        "Fill eye", "Portrait 9:16", "Portrait 3:4", "Square 1:1", "Landscape 4:3", "Landscape 16:9"
+    )
+    private val RATIOS = floatArrayOf(0f, 9f / 16f, 3f / 4f, 1f, 4f / 3f, 16f / 9f)
 
     /** Saiz kandungan (lebar, tinggi) dalam satu mata. */
-    fun contentSize(eyeW: Float, eyeH: Float, scalePct: Int, aspectIdx: Int): FloatArray {
+    fun contentSize(
+        eyeW: Float, eyeH: Float, scalePct: Int, ratioIdx: Int, wAdj: Int, hAdj: Int
+    ): FloatArray {
         var cw = eyeW
         var ch = eyeH
-        val r = RATIOS[aspectIdx.coerceIn(0, RATIOS.size - 1)]
+        val r = RATIOS[ratioIdx.coerceIn(0, RATIOS.size - 1)]
         if (r > 0f) {
             ch = cw / r
             if (ch > eyeH) {
@@ -25,7 +29,7 @@ object VrMath {
             }
         }
         val s = scalePct / 100f
-        return floatArrayOf(cw * s, ch * s)
+        return floatArrayOf(cw * s * wAdj / 100f, ch * s * hAdj / 100f)
     }
 }
 
@@ -39,7 +43,9 @@ class VrLayout(ctx: Context) : ViewGroup(ctx) {
     private var scalePct = 90
     private var ipd = 0
     private var yOff = 0
-    private var aspect = 0
+    private var ratio = 2
+    private var wAdj = 100
+    private var hAdj = 100
     private val leftR = Rect()
     private val rightR = Rect()
     private var touchLeft = false
@@ -49,21 +55,23 @@ class VrLayout(ctx: Context) : ViewGroup(ctx) {
         setBackgroundColor(Color.BLACK)
     }
 
-    fun configure(vr: Boolean, scale: Int, ipd: Int, y: Int, aspect: Int) {
+    fun configure(vr: Boolean, scale: Int, ipd: Int, y: Int, ratio: Int, wAdj: Int, hAdj: Int) {
         this.vr = vr
         this.scalePct = scale
         this.ipd = ipd
         this.yOff = y
-        this.aspect = aspect
+        this.ratio = ratio
+        this.wAdj = wAdj
+        this.hAdj = hAdj
         requestLayout()
         invalidate()
     }
 
     private fun computeRects(w: Int, h: Int) {
         val eyeW = w / 2f
-        val sz = VrMath.contentSize(eyeW, h.toFloat(), scalePct, aspect)
-        val cw = sz[0].toInt().coerceAtLeast(1)
-        val ch = sz[1].toInt().coerceAtLeast(1)
+        val sz = VrMath.contentSize(eyeW, h.toFloat(), scalePct, ratio, wAdj, hAdj)
+        val cw = sz[0].toInt().coerceIn(1, (eyeW).toInt().coerceAtLeast(1))
+        val ch = sz[1].toInt().coerceIn(1, h.coerceAtLeast(1))
         val cy = h / 2 + yOff
         val lcx = (eyeW / 2f + ipd).toInt()
         val rcx = (eyeW + eyeW / 2f - ipd).toInt()

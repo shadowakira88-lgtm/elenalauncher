@@ -58,8 +58,8 @@ class MirrorView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             cw = ch * srcAspect
         }
         val s = prefs.vrScale / 100f
-        cw *= s
-        ch *= s
+        cw *= s * prefs.vrW / 100f
+        ch *= s * prefs.vrH / 100f
         val cx = eyeW / 2f + prefs.vrIpd
         val cy = eyeH / 2f + prefs.vrY
         dst.set(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
@@ -108,7 +108,7 @@ class MirrorService : Service() {
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Mirror VR", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, "VR Mirror", NotificationManager.IMPORTANCE_LOW)
         )
         val stopPi = PendingIntent.getService(
             this, 0,
@@ -117,9 +117,9 @@ class MirrorService : Service() {
         )
         val notif = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("Mirror VR aktif")
-            .setContentText("Sebelah kiri menyalin sebelah kanan")
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Henti", stopPi)
+            .setContentTitle("VR Mirror active")
+            .setContentText("The left side mirrors the right side")
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPi)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)

@@ -1,29 +1,33 @@
 # Elena Launcher
 
-Launcher Android ringkas gaya Smart TV untuk telefon, mesra keypad / gamepad dan skrin sentuh.
+Simple Smart TV-style launcher for Android phones. Keypad, gamepad and touch friendly.
 
-- Skrin utama landscape: jam, senarai apl (grid mendatar), pintasan Wi-Fi / VR / Wallpaper / Kemas kini / Tetapan.
-- **Mod VR**: skrin dibelah dua. Kanan = UI sebenar, kiri = salinan kanan (untuk VR goggle).
-- **Laras VR**: saiz, jarak mata (IPD), anjak menegak, nisbah paparan.
-- **Mirror VR untuk apl lain (eksperimen)**: letak apl di split-screen kanan, kiri jadi salinan.
-- Wallpaper: warna gradien atau gambar dari galeri.
-- Wi-Fi: Android 9 ke bawah on/off terus; Android 10+ buka panel Wi-Fi sistem.
-- Paksa landscape semua apl (perlu kebenaran "Ubah tetapan sistem").
-- Kemas kini sendiri dari GitHub Releases.
+- Home: clock, quick buttons (Wi-Fi toggle, VR, Wallpaper, Update, Settings), then categories stacked downward: **Favourites** (with a + Add button) and **All apps**.
+- **VR mode**: screen split in two. Right = real UI, left = copy of the right. Each eye shows a portrait view by default.
+- **VR settings** (Kodi style): ratio, zoom, width/height fine tune, eye distance (IPD), vertical position.
+- **Keypad mapping**: assign gamepad/keypad buttons to launcher actions.
+- **VR mirror for other apps (experimental)**: put an app on the right in split-screen, left becomes a copy.
+- Wallpaper: gradients or a photo from an in-app gallery.
+- Wi-Fi: one tap on/off (app targets SDK 28 so Android still allows this).
+- Self update from GitHub Releases.
 
-## Kawalan gamepad / keypad
+## Default gamepad buttons
 
-| Butang | Fungsi |
+| Button | Action |
 |---|---|
-| D-pad / joystick kiri | Gerak fokus |
-| A / OK | Pilih |
-| B | Kembali |
-| Y / Menu / tahan OK | Menu apl (buka, maklumat, nyahpasang) |
-| START | Tetapan |
-| SELECT | On/off Mod VR |
+| D-pad / left stick | Move focus |
+| A / OK | Select |
+| B | Back |
+| Y / Menu / long press | App menu |
+| X | Toggle Wi-Fi |
+| START | Settings |
+| SELECT | Toggle VR mode |
+| L1 / R1 | Page up / down |
 
-## Muat turun
+All except D-pad, A/OK and Back can be changed in Settings > Keypad mapping.
 
-APK terkini: https://github.com/shadowakira88-lgtm/elenalauncher/releases/latest/download/ElenaLauncher.apk
+## Download
 
-Setiap `push` ke `main` dibina oleh GitHub Actions dan diterbitkan sebagai Release baharu.
+https://github.com/shadowakira88-lgtm/elenalauncher/releases/latest/download/ElenaLauncher.apk
+
+Every push to `main` is built by GitHub Actions and published as a new Release.

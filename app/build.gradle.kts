@@ -13,7 +13,8 @@ android {
     defaultConfig {
         applicationId = "com.elena.launcher"
         minSdk = 26
-        targetSdk = 34
+        // targetSdk 28 supaya Android masih benarkan apl on/off Wi-Fi terus (disekat untuk target 29+).
+        targetSdk = 28
         versionCode = buildNo
         versionName = "1.0.$buildNo"
     }

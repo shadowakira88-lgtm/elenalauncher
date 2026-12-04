@@ -11,7 +11,7 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getBoolean("vrOn", false)
         set(v) { sp.edit().putBoolean("vrOn", v).apply() }
 
-    /** Saiz kandungan dalam setiap mata, peratus. */
+    /** Saiz (zoom) kandungan dalam setiap mata, peratus. */
     var vrScale: Int
         get() = sp.getInt("vrScale", 90)
         set(v) { sp.edit().putInt("vrScale", v).apply() }
@@ -26,9 +26,19 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getInt("vrY", 0)
         set(v) { sp.edit().putInt("vrY", v).apply() }
 
-    var vrAspect: Int
-        get() = sp.getInt("vrAspect", 0)
-        set(v) { sp.edit().putInt("vrAspect", v).apply() }
+    /** Indeks ratio (lihat VrMath.NAMES). Lalai: Portrait 3:4. */
+    var vrRatio: Int
+        get() = sp.getInt("vrRatio", 2)
+        set(v) { sp.edit().putInt("vrRatio", v).apply() }
+
+    /** Laras halus lebar / tinggi, peratus. */
+    var vrW: Int
+        get() = sp.getInt("vrW", 100)
+        set(v) { sp.edit().putInt("vrW", v).apply() }
+
+    var vrH: Int
+        get() = sp.getInt("vrH", 100)
+        set(v) { sp.edit().putInt("vrH", v).apply() }
 
     /** 0 = warna/gradien, 1 = gambar pilihan. */
     var wallMode: Int
@@ -42,6 +52,28 @@ class Prefs private constructor(ctx: Context) {
     var forceLandscape: Boolean
         get() = sp.getBoolean("forceLandscape", false)
         set(v) { sp.edit().putBoolean("forceLandscape", v).apply() }
+
+    /** Senarai pakej apl kegemaran mengikut susunan. */
+    var favs: List<String>
+        get() = (sp.getString("favs", "") ?: "").split("|").filter { it.isNotEmpty() }
+        set(v) { sp.edit().putString("favs", v.joinToString("|")).apply() }
+
+    fun keyFor(action: String): Int = sp.getInt("key_$action", KeyMap.DEFAULTS[action] ?: 0)
+
+    fun setKey(action: String, code: Int) {
+        sp.edit().putInt("key_$action", code).apply()
+    }
+
+    fun resetKeys() {
+        val e = sp.edit()
+        for (a in KeyMap.ACTIONS) e.remove("key_$a")
+        e.apply()
+    }
+
+    fun resetVr() {
+        sp.edit().remove("vrScale").remove("vrIpd").remove("vrY")
+            .remove("vrRatio").remove("vrW").remove("vrH").apply()
+    }
 
     companion object {
         @Volatile

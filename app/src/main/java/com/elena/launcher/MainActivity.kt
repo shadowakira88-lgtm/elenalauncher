@@ -2,12 +2,13 @@ package com.elena.launcher
 
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -17,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
@@ -44,10 +46,14 @@ class MainActivity : Activity() {
 
     private class Screen(val build: () -> View, val onLeave: (() -> Unit)? = null)
 
+    /** type: 0 = header (jam + pintasan), 1 = tajuk kategori, 2 = apl, 3 = nota. */
+    private class Row(val type: Int, val title: String = "", val app: AppRepo.App? = null)
+
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     private val REQ_WALL = 11
     private val REQ_PROJ = 12
+    private val REQ_PERM = 13
 
     private lateinit var prefs: Prefs
     private lateinit var vrLayout: VrLayout
@@ -59,12 +65,15 @@ class MainActivity : Activity() {
     private val stack = ArrayList<Screen>()
     private val valueUpdaters = ArrayList<() -> Unit>()
     private var previewVr = false
+    private var captureAction: String? = null
 
     private var apps: List<AppRepo.App> = emptyList()
-    private var appAdapter: AppAdapter? = null
+    private var homeAdapter: HomeAdapter? = null
     private var appsRv: RecyclerView? = null
     private var homeStatus: TextView? = null
-    private var updateChip: TextView? = null
+    private var wifiChip: LinearLayout? = null
+    private var vrChip: LinearLayout? = null
+    private var updateChip: LinearLayout? = null
     private var updateInfo: Updater.Info? = null
     private var downloaded: File? = null
     private var stickCode = 0
@@ -79,7 +88,14 @@ class MainActivity : Activity() {
         }
     }
 
-    // ───────────────────────────── kitar hayat ─────────────────────────────
+    private val wifiReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            refreshStatus()
+            refreshValues()
+        }
+    }
+
+    // ───────────────────────────── lifecycle ─────────────────────────────
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -127,12 +143,14 @@ class MainActivity : Activity() {
         f.addAction(Intent.ACTION_PACKAGE_CHANGED)
         f.addDataScheme("package")
         registerReceiver(pkgReceiver, f)
+        registerReceiver(wifiReceiver, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION))
     }
 
     override fun onStop() {
         super.onStop()
         try {
             unregisterReceiver(pkgReceiver)
+            unregisterReceiver(wifiReceiver)
         } catch (e: Exception) {
         }
     }
@@ -156,6 +174,7 @@ class MainActivity : Activity() {
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
             while (stack.size > 1) stack.removeAt(stack.size - 1)
             previewVr = false
+            captureAction = null
             applyVr()
             render()
         }
@@ -172,28 +191,75 @@ class MainActivity : Activity() {
         c.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    // ───────────────────────────── input (keypad / gamepad) ─────────────────────────────
+    // ───────────────────────────── keypad / gamepad ─────────────────────────────
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        when (e.keyCode) {
-            KeyEvent.KEYCODE_BUTTON_B -> {
-                if (e.action == KeyEvent.ACTION_UP) pop()
-                return true
+        val cap = captureAction
+        if (cap != null) {
+            if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
+            if (e.action == KeyEvent.ACTION_UP) handleCapture(cap, e.keyCode)
+            return true
+        }
+        var act: String? = KeyMap.actionFor(prefs, e.keyCode)
+        if (act == null && e.keyCode == KeyEvent.KEYCODE_MENU) act = "menu"
+        if (act != null) {
+            val onDown = act == "pgup" || act == "pgdn"
+            if (onDown && e.action == KeyEvent.ACTION_DOWN) {
+                perform(act)
+            } else if (!onDown && e.action == KeyEvent.ACTION_UP) {
+                perform(act)
             }
-            KeyEvent.KEYCODE_BUTTON_START -> {
-                if (e.action == KeyEvent.ACTION_UP && stack.size == 1) push(settingsScreen())
-                return true
-            }
-            KeyEvent.KEYCODE_BUTTON_SELECT -> {
-                if (e.action == KeyEvent.ACTION_UP) {
-                    prefs.vrOn = !prefs.vrOn
-                    applyVr()
-                    say("Mod VR: " + (if (prefs.vrOn) "HIDUP" else "MATI"))
-                }
-                return true
-            }
+            return true
         }
         return super.dispatchKeyEvent(e)
+    }
+
+    private fun handleCapture(action: String, code: Int) {
+        if (KeyMap.reserved(code)) {
+            say("That button is reserved for navigation. Press another one.")
+            return
+        }
+        for (a in KeyMap.ACTIONS) {
+            if (a != action && prefs.keyFor(a) == code) prefs.setKey(a, 0)
+        }
+        prefs.setKey(action, code)
+        say((KeyMap.TITLES[action] ?: action) + ": " + KeyMap.keyName(code))
+        pop()
+    }
+
+    private fun perform(act: String) {
+        when (act) {
+            "back" -> pop()
+            "settings" -> if (stack.size == 1) push(settingsScreen())
+            "vr" -> {
+                prefs.vrOn = !prefs.vrOn
+                applyVr()
+                say("VR mode: " + (if (prefs.vrOn) "ON" else "OFF"))
+            }
+            "menu" -> {
+                val app = currentFocus?.tag as? AppRepo.App
+                if (app != null) push(appMenu(app))
+            }
+            "wifi" -> toggleWifi()
+            "pgup" -> for (i in 1..5) injectKey(KeyEvent.KEYCODE_DPAD_UP)
+            "pgdn" -> for (i in 1..5) injectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            "top" -> scrollTop()
+        }
+    }
+
+    private fun injectKey(code: Int) {
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    private fun scrollTop() {
+        if (stack.size == 1) {
+            appsRv?.scrollToPosition(0)
+            ui.postDelayed({ focusHome() }, 120)
+        } else {
+            (host.getChildAt(0) as? ScrollView)?.scrollTo(0, 0)
+            host.getChildAt(0)?.requestFocus()
+        }
     }
 
     /** Joystick kiri digunakan sebagai D-pad. */
@@ -215,8 +281,7 @@ class MainActivity : Activity() {
                 if (code != stickCode || now - stickMs > 220) {
                     stickCode = code
                     stickMs = now
-                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                    injectKey(code)
                 }
             }
             return true
@@ -224,7 +289,7 @@ class MainActivity : Activity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
-    // ───────────────────────────── navigasi skrin ─────────────────────────────
+    // ───────────────────────────── navigation ─────────────────────────────
 
     private fun push(s: Screen) {
         stack.add(s)
@@ -242,6 +307,7 @@ class MainActivity : Activity() {
         host.removeAllViews()
         val v = stack[stack.size - 1].build()
         (v.parent as? ViewGroup)?.removeView(v)
+        if (v === homeView) rebuildRows()
         host.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
         v.post {
             if (v === homeView) focusHome() else v.requestFocus()
@@ -249,8 +315,15 @@ class MainActivity : Activity() {
     }
 
     private fun focusHome() {
-        val rv = appsRv
-        if (rv != null && rv.childCount > 0) rv.requestFocus() else homeView.requestFocus()
+        val rv = appsRv ?: return
+        for (i in 0 until rv.childCount) {
+            val c = rv.getChildAt(i)
+            if (c.tag is AppRepo.App) {
+                c.requestFocus()
+                return
+            }
+        }
+        rv.requestFocus()
     }
 
     private fun refreshValues() {
@@ -261,179 +334,238 @@ class MainActivity : Activity() {
         toastView.text = msg
         toastView.visibility = View.VISIBLE
         ui.removeCallbacksAndMessages("toast")
-        ui.postAtTime({ toastView.visibility = View.GONE }, "toast", SystemClock.uptimeMillis() + 2600)
+        ui.postAtTime({ toastView.visibility = View.GONE }, "toast", SystemClock.uptimeMillis() + 2800)
     }
 
     private fun applyVr() {
         vrLayout.configure(
-            prefs.vrOn || previewVr, prefs.vrScale, prefs.vrIpd, prefs.vrY, prefs.vrAspect
+            prefs.vrOn || previewVr, prefs.vrScale, prefs.vrIpd, prefs.vrY,
+            prefs.vrRatio, prefs.vrW, prefs.vrH
         )
         refreshStatus()
     }
 
     private fun refreshStatus() {
-        homeStatus?.text = "Wi-Fi " + wifiState() + "   •   VR " + (if (prefs.vrOn) "HIDUP" else "MATI")
-        updateChip?.text = if (updateInfo != null) "🆕" else "⬆"
+        val wifi = wifiOn()
+        homeStatus?.text = "Wi-Fi " + (if (wifi) "ON" else "OFF") + "  •  VR " + (if (prefs.vrOn) "ON" else "OFF")
+        (wifiChip?.getChildAt(1) as? TextView)?.setTextColor(if (wifi) T.accent else T.sub)
+        (vrChip?.getChildAt(1) as? TextView)?.setTextColor(if (prefs.vrOn) T.accent else T.sub)
+        (updateChip?.getChildAt(0) as? TextView)?.text = if (updateInfo != null) "🆕" else "⬆"
     }
 
-    // ───────────────────────────── skrin utama ─────────────────────────────
+    // ───────────────────────────── home ─────────────────────────────
+
+    private fun isFav(pkg: String): Boolean = prefs.favs.contains(pkg)
+
+    private fun toggleFav(pkg: String) {
+        val l = ArrayList(prefs.favs)
+        if (l.contains(pkg)) l.remove(pkg) else l.add(pkg)
+        prefs.favs = l
+    }
+
+    private fun rebuildRows() {
+        val ad = homeAdapter ?: return
+        val rows = ArrayList<Row>()
+        rows.add(Row(0))
+        rows.add(Row(1, "Favourites"))
+        val favApps = prefs.favs.mapNotNull { p -> apps.firstOrNull { it.pkg == p } }
+        if (favApps.isEmpty()) {
+            rows.add(Row(3, "No favourites yet. Tap \"+ Add\" to choose your apps."))
+        } else {
+            for (a in favApps) rows.add(Row(2, "fav", a))
+        }
+        rows.add(Row(1, "All apps"))
+        for (a in apps) rows.add(Row(2, "all", a))
+        ad.rows = rows
+        ad.notifyDataSetChanged()
+    }
 
     private fun buildHome(): View {
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(18), dp(10), dp(18), dp(6))
+        val rv = RecyclerView(this)
+        val ad = HomeAdapter()
+        homeAdapter = ad
+        val lm = GridLayoutManager(this, 3)
+        lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int): Int =
+                if (position < ad.rows.size && ad.rows[position].type == 2) 1 else lm.spanCount
+        }
+        rv.layoutManager = lm
+        rv.adapter = ad
+        rv.clipToPadding = false
+        rv.setPadding(dp(6), dp(4), dp(6), dp(8))
+        rv.overScrollMode = View.OVER_SCROLL_NEVER
+        rv.itemAnimator = null
+        rv.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or2, _ ->
+            if (r - l != or2 - ol) {
+                rv.post {
+                    val w = rv.width - rv.paddingLeft - rv.paddingRight
+                    val span = (w / dp(96)).coerceAtLeast(2)
+                    if (lm.spanCount != span) lm.spanCount = span
+                }
+            }
+        }
+        appsRv = rv
+        return rv
+    }
 
-        val top = LinearLayout(this)
-        top.orientation = LinearLayout.HORIZONTAL
-        top.gravity = Gravity.CENTER_VERTICAL
+    private fun chip(emoji: String, label: String, action: () -> Unit): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.gravity = Gravity.CENTER
+        c.background = focusBg(this, 12)
+        c.isFocusable = true
+        c.isClickable = true
+        val e = makeLabel(this, emoji, 17f, T.text, true)
+        e.gravity = Gravity.CENTER
+        val l = makeLabel(this, label, 9f, T.sub)
+        l.gravity = Gravity.CENTER
+        l.maxLines = 1
+        c.addView(e)
+        c.addView(l)
+        val lp = LinearLayout.LayoutParams(0, dp(54), 1f)
+        lp.setMargins(dp(3), 0, dp(3), 0)
+        c.layoutParams = lp
+        c.zoomOnFocus(1.06f)
+        c.setOnClickListener {
+            action()
+            refreshStatus()
+        }
+        return c
+    }
 
-        val clockBox = LinearLayout(this)
-        clockBox.orientation = LinearLayout.VERTICAL
+    private fun buildHeader(): View {
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(4), dp(4), dp(4), dp(6))
+
+        val timeRow = LinearLayout(this)
+        timeRow.orientation = LinearLayout.HORIZONTAL
+        timeRow.gravity = Gravity.CENTER_VERTICAL
         val clock = TextClock(this)
         clock.format12Hour = "HH:mm"
         clock.format24Hour = "HH:mm"
         clock.setTextColor(T.text)
-        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-        clock.typeface = Typeface.DEFAULT_BOLD
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+        clock.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        timeRow.addView(clock)
+        val side = LinearLayout(this)
+        side.orientation = LinearLayout.VERTICAL
+        side.setPadding(dp(12), 0, 0, 0)
         val date = TextClock(this)
         date.format12Hour = "EEE, d MMM"
         date.format24Hour = "EEE, d MMM"
         date.setTextColor(T.sub)
-        date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        val status = makeLabel(this, "", 11f, T.sub)
+        date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        val status = makeLabel(this, "", 10f, T.sub)
         homeStatus = status
-        clockBox.addView(clock)
-        clockBox.addView(date)
-        clockBox.addView(status)
-        top.addView(clockBox)
+        side.addView(date)
+        side.addView(status)
+        timeRow.addView(side)
+        col.addView(timeRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        val hint = makeLabel(this, "", 13f, T.accent)
-        hint.gravity = Gravity.CENTER
-        top.addView(hint, LinearLayout.LayoutParams(0, WRAP, 1f))
-
-        fun chip(label: String, size: Float, name: () -> String, action: () -> Unit): TextView {
-            val c = makeLabel(this, label, size, T.text, true)
-            c.gravity = Gravity.CENTER
-            c.background = focusBg(this, 23)
-            c.isFocusable = true
-            c.isClickable = true
-            val lp = LinearLayout.LayoutParams(dp(46), dp(46))
-            lp.leftMargin = dp(6)
-            c.layoutParams = lp
-            c.setOnFocusChangeListener { _, f -> if (f) hint.text = name() }
-            c.zoomOnFocus(1.1f)
-            c.setOnClickListener {
-                action()
-                hint.text = name()
-                refreshStatus()
-            }
-            return c
-        }
-
-        top.addView(chip("📶", 20f, { "Wi-Fi: " + wifiState() }) { toggleWifi() })
-        top.addView(chip("VR", 14f, { "Mod VR: " + (if (prefs.vrOn) "HIDUP" else "MATI") }) {
+        val chips = LinearLayout(this)
+        chips.orientation = LinearLayout.HORIZONTAL
+        val w = chip("📶", "Wi-Fi") { toggleWifi() }
+        wifiChip = w
+        chips.addView(w)
+        val v = chip("👓", "VR") {
             prefs.vrOn = !prefs.vrOn
             applyVr()
-        })
-        top.addView(chip("🖼", 20f, { "Wallpaper" }) { push(wallpaperScreen()) })
-        val upd = chip("⬆", 20f, { if (updateInfo != null) "Kemas kini baharu tersedia!" else "Kemas kini" }) {
-            push(updateScreen())
         }
-        updateChip = upd
-        top.addView(upd)
-        top.addView(chip("⚙", 20f, { "Tetapan" }) { push(settingsScreen()) })
-        root.addView(top, LinearLayout.LayoutParams(MATCH, WRAP))
-
-        val rv = RecyclerView(this)
-        val lm = GridLayoutManager(this, 2, RecyclerView.HORIZONTAL, false)
-        rv.layoutManager = lm
-        val ad = AppAdapter()
-        appAdapter = ad
-        ad.items = apps
-        rv.adapter = ad
-        rv.clipToPadding = false
-        rv.setPadding(0, dp(6), 0, dp(4))
-        rv.overScrollMode = View.OVER_SCROLL_NEVER
-        rv.itemAnimator = null
-        rv.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
-            if (b - t != ob - ot) rv.post { adaptCells(rv, lm, ad) }
-        }
-        appsRv = rv
-        root.addView(rv, LinearLayout.LayoutParams(MATCH, 0, 1f))
-
-        val legend = makeLabel(
-            this,
-            "A: buka   •   Y / tahan: menu apl   •   START: tetapan   •   SELECT: mod VR   •   B: kembali",
-            10f, T.sub
-        )
-        legend.gravity = Gravity.CENTER
-        root.addView(legend, LinearLayout.LayoutParams(MATCH, WRAP))
-        return root
+        vrChip = v
+        chips.addView(v)
+        chips.addView(chip("🖼", "Wallpaper") { push(wallpaperScreen()) })
+        val u = chip("⬆", "Update") { push(updateScreen()) }
+        updateChip = u
+        chips.addView(u)
+        chips.addView(chip("⚙", "Settings") { push(settingsScreen()) })
+        val clp = LinearLayout.LayoutParams(MATCH, WRAP)
+        clp.topMargin = dp(8)
+        col.addView(chips, clp)
+        refreshStatus()
+        return col
     }
 
-    private fun adaptCells(rv: RecyclerView, lm: GridLayoutManager, ad: AppAdapter) {
-        val h = rv.height - rv.paddingTop - rv.paddingBottom
-        if (h <= 0) return
-        val span = if (h >= dp(240)) 2 else 1
-        val cell = h / span
-        if (lm.spanCount != span || ad.cellH != cell) {
-            lm.spanCount = span
-            ad.cellH = cell
-            ad.notifyDataSetChanged()
-        }
-    }
+    private inner class HomeAdapter : RecyclerView.Adapter<HomeAdapter.VH>() {
+        var rows: List<Row> = emptyList()
 
-    private inner class AppAdapter : RecyclerView.Adapter<AppAdapter.VH>() {
-        var items: List<AppRepo.App> = emptyList()
-        var cellH = dp(110)
+        inner class VH(val v: View, val t: TextView?, val btn: View?, val icon: ImageView?) :
+            RecyclerView.ViewHolder(v)
 
-        inner class VH(val box: LinearLayout, val icon: ImageView, val label: TextView) :
-            RecyclerView.ViewHolder(box)
+        override fun getItemViewType(position: Int): Int = rows[position].type
+
+        override fun getItemCount(): Int = rows.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val box = LinearLayout(this@MainActivity)
-            box.orientation = LinearLayout.VERTICAL
-            box.gravity = Gravity.CENTER
-            box.isFocusable = true
-            box.isClickable = true
-            box.isLongClickable = true
-            box.background = focusBg(this@MainActivity, 14)
-            box.setPadding(dp(6), dp(6), dp(6), dp(6))
-            val icon = ImageView(this@MainActivity)
-            box.addView(icon, LinearLayout.LayoutParams(dp(52), dp(52)))
-            val label = makeLabel(this@MainActivity, "", 12f)
-            label.gravity = Gravity.CENTER
-            label.maxLines = 2
-            label.ellipsize = android.text.TextUtils.TruncateAt.END
-            val llp = LinearLayout.LayoutParams(MATCH, WRAP)
-            llp.topMargin = dp(4)
-            box.addView(label, llp)
-            box.zoomOnFocus(1.06f)
-            return VH(box, icon, label)
+            return when (viewType) {
+                0 -> VH(buildHeader(), null, null, null)
+                1 -> {
+                    val row = LinearLayout(this@MainActivity)
+                    row.orientation = LinearLayout.HORIZONTAL
+                    row.gravity = Gravity.CENTER_VERTICAL
+                    row.setPadding(dp(6), dp(10), dp(2), dp(4))
+                    val title = makeLabel(this@MainActivity, "", 16f, T.text, true)
+                    row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
+                    val add = makeButton(this@MainActivity, "+ Add", 13f) { push(favPickerScreen()) }
+                    add.setPadding(dp(12), dp(6), dp(12), dp(6))
+                    row.addView(add)
+                    VH(row, title, add, null)
+                }
+                2 -> {
+                    val box = LinearLayout(this@MainActivity)
+                    box.orientation = LinearLayout.VERTICAL
+                    box.gravity = Gravity.CENTER
+                    box.isFocusable = true
+                    box.isClickable = true
+                    box.isLongClickable = true
+                    box.background = focusBg(this@MainActivity, 14)
+                    box.setPadding(dp(4), dp(6), dp(4), dp(6))
+                    val icon = ImageView(this@MainActivity)
+                    box.addView(icon, LinearLayout.LayoutParams(dp(48), dp(48)))
+                    val label = makeLabel(this@MainActivity, "", 11f)
+                    label.gravity = Gravity.CENTER
+                    label.maxLines = 2
+                    label.ellipsize = android.text.TextUtils.TruncateAt.END
+                    val llp = LinearLayout.LayoutParams(MATCH, WRAP)
+                    llp.topMargin = dp(4)
+                    box.addView(label, llp)
+                    box.zoomOnFocus(1.05f)
+                    VH(box, label, null, icon)
+                }
+                else -> {
+                    val n = makeLabel(this@MainActivity, "", 13f, T.sub)
+                    n.setPadding(dp(8), dp(4), dp(8), dp(8))
+                    VH(n, n, null, null)
+                }
+            }
         }
 
-        override fun getItemCount(): Int = items.size
-
         override fun onBindViewHolder(h: VH, position: Int) {
-            val app = items[position]
-            h.icon.setImageDrawable(app.icon)
-            h.label.text = app.label
-            val lp = RecyclerView.LayoutParams(dp(112), (cellH - dp(10)).coerceAtLeast(dp(60)))
-            lp.setMargins(dp(5), dp(5), dp(5), dp(5))
-            h.box.layoutParams = lp
-            h.box.setOnClickListener { launchApp(app) }
-            h.box.setOnLongClickListener {
-                push(appMenu(app))
-                true
-            }
-            h.box.setOnKeyListener { _, code, ev ->
-                if ((code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_BUTTON_Y) &&
-                    ev.action == KeyEvent.ACTION_UP
-                ) {
-                    push(appMenu(app))
-                    true
-                } else {
-                    false
+            val r = rows[position]
+            when (r.type) {
+                0 -> h.v.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
+                1 -> {
+                    h.t?.text = r.title
+                    h.btn?.visibility = if (r.title == "Favourites") View.VISIBLE else View.GONE
+                    h.v.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
+                }
+                2 -> {
+                    val app = r.app!!
+                    val lp = RecyclerView.LayoutParams(MATCH, dp(100))
+                    lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+                    h.v.layoutParams = lp
+                    h.icon?.setImageDrawable(app.icon)
+                    h.t?.text = (if (r.title == "all" && isFav(app.pkg)) "★ " else "") + app.label
+                    h.v.tag = app
+                    h.v.setOnClickListener { launchApp(app) }
+                    h.v.setOnLongClickListener {
+                        push(appMenu(app))
+                        true
+                    }
+                }
+                else -> {
+                    h.t?.text = r.title
+                    h.v.layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
                 }
             }
         }
@@ -444,8 +576,7 @@ class MainActivity : Activity() {
             val list = AppRepo.load(packageManager, packageName)
             runOnUiThread {
                 apps = list
-                appAdapter?.items = list
-                appAdapter?.notifyDataSetChanged()
+                if (stack.size == 1) rebuildRows()
             }
         }.start()
     }
@@ -460,28 +591,64 @@ class MainActivity : Activity() {
         try {
             startActivity(i)
         } catch (e: Exception) {
-            say("Tak dapat buka " + a.label)
+            say("Cannot open " + a.label)
         }
     }
 
     private fun appMenu(a: AppRepo.App): Screen = Screen({
         page(a.label) {
-            addV(btn("Buka") {
+            addV(btn("Open") {
                 pop()
                 launchApp(a)
             })
-            addV(btn("Maklumat apl") {
+            addV(btn(if (isFav(a.pkg)) "Remove from Favourites" else "Add to Favourites") {
+                toggleFav(a.pkg)
+                pop()
+            })
+            addV(btn("App info") {
                 startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg))
                 )
             })
-            addV(btn("Nyahpasang") {
-                startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)))
+            addV(btn("Uninstall") {
+                push(
+                    confirmScreen("Uninstall " + a.label + "?", "This removes the app from your phone.", "Uninstall") {
+                        startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)))
+                    }
+                )
             })
         }
     })
 
-    // ───────────────────────────── pembina halaman tetapan ─────────────────────────────
+    private fun favPickerScreen(): Screen = Screen({
+        page("Choose favourites") {
+            val tip = lbl("Tap an app to add it to, or remove it from, Favourites.", 12f, T.sub)
+            tip.setPadding(dp(4), 0, 0, dp(8))
+            addView(tip)
+            for (a in apps) addView(appToggleRow(a))
+        }
+    })
+
+    private fun appToggleRow(a: AppRepo.App): View {
+        val r = rowBase()
+        val ic = ImageView(this)
+        ic.setImageDrawable(a.icon)
+        r.addView(ic, LinearLayout.LayoutParams(dp(32), dp(32)))
+        val t = lbl(a.label, 15f)
+        t.setPadding(dp(12), 0, dp(8), 0)
+        t.maxLines = 1
+        t.ellipsize = android.text.TextUtils.TruncateAt.END
+        r.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val v = lbl(if (isFav(a.pkg)) "★ Added" else "Add", 13f, T.accent)
+        r.addView(v)
+        r.setOnClickListener {
+            toggleFav(a.pkg)
+            v.text = if (isFav(a.pkg)) "★ Added" else "Add"
+        }
+        return r
+    }
+
+    // ───────────────────────────── page builders ─────────────────────────────
 
     private fun btn(text: String, onClick: () -> Unit): TextView = makeButton(this, text, 15f, onClick)
 
@@ -497,14 +664,15 @@ class MainActivity : Activity() {
     private fun page(title: String, content: LinearLayout.() -> Unit): View {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(24), dp(12), dp(24), dp(16))
+        col.setPadding(dp(14), dp(10), dp(14), dp(14))
         val head = LinearLayout(this)
         head.orientation = LinearLayout.HORIZONTAL
         head.gravity = Gravity.CENTER_VERTICAL
-        head.addView(btn("◀  Kembali") { pop() })
-        val tt = lbl(title, 20f, T.text, true)
-        tt.setPadding(dp(16), 0, 0, 0)
-        head.addView(tt)
+        head.addView(btn("◀ Back") { pop() })
+        val tt = lbl(title, 18f, T.text, true)
+        tt.setPadding(dp(12), 0, 0, 0)
+        tt.maxLines = 2
+        head.addView(tt, LinearLayout.LayoutParams(0, WRAP, 1f))
         val hlp = LinearLayout.LayoutParams(MATCH, WRAP)
         hlp.bottomMargin = dp(10)
         col.addView(head, hlp)
@@ -519,7 +687,7 @@ class MainActivity : Activity() {
         val r = LinearLayout(this)
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
-        r.setPadding(dp(16), dp(12), dp(16), dp(12))
+        r.setPadding(dp(14), dp(11), dp(14), dp(11))
         r.background = focusBg(this, 10)
         r.isFocusable = true
         r.isClickable = true
@@ -531,8 +699,9 @@ class MainActivity : Activity() {
 
     private fun row(title: String, value: () -> String, action: () -> Unit): View {
         val r = rowBase()
-        val t = lbl(title, 16f)
-        val v = lbl(value(), 14f, T.accent)
+        val t = lbl(title, 15f)
+        val v = lbl(value(), 13f, T.accent)
+        v.setPadding(dp(8), 0, 0, 0)
         r.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
         r.addView(v)
         valueUpdaters.add { v.text = value() }
@@ -549,9 +718,11 @@ class MainActivity : Activity() {
         min: Int, max: Int, step: Int, fmt: (Int) -> String
     ): View {
         val r = rowBase()
-        val t = lbl(title, 16f)
-        val v = lbl(fmt(get()), 15f, T.accent)
-        v.setPadding(dp(12), 0, dp(12), 0)
+        val t = lbl(title, 15f)
+        val v = lbl(fmt(get()), 14f, T.accent)
+        v.gravity = Gravity.CENTER
+        v.setPadding(dp(8), 0, dp(8), 0)
+        v.minWidth = dp(96)
         fun change(d: Int) {
             val n = (get() + d * step).coerceIn(min, max)
             set(n)
@@ -589,66 +760,83 @@ class MainActivity : Activity() {
         return r
     }
 
-    // ───────────────────────────── tetapan ─────────────────────────────
+    /** Skrin pengesahan dalam apl (boleh guna keypad dan sentuh, kekal dalam paparan VR). */
+    private fun confirmScreen(title: String, msg: String, yes: String, onYes: () -> Unit): Screen = Screen({
+        page(title) {
+            addV(lbl(msg, 14f, T.sub))
+            addV(btn("Cancel") { pop() })
+            addV(btn(yes) {
+                pop()
+                onYes()
+            })
+        }
+    })
+
+    // ───────────────────────────── settings ─────────────────────────────
 
     private fun settingsScreen(): Screen = Screen({
-        page("Tetapan Elena") {
-            addView(row("Mod VR (skrin berpecah)", { if (prefs.vrOn) "HIDUP" else "MATI" }) {
+        page("Settings") {
+            addView(row("VR mode", { if (prefs.vrOn) "ON" else "OFF" }) {
                 prefs.vrOn = !prefs.vrOn
                 applyVr()
             })
-            addView(row("Laras paparan VR", { prefs.vrScale.toString() + "%" }) {
+            addView(row("VR settings", { "" }) {
                 previewVr = true
                 applyVr()
-                push(vrAdjustScreen())
+                push(vrSettingsScreen())
             })
-            addView(row("Mirror VR untuk apl lain (eksperimen)", { if (MirrorService.running) "AKTIF" else "MATI" }) {
-                push(mirrorScreen())
-            })
+            addView(row("Keypad mapping", { "" }) { push(keymapScreen()) })
+            addView(row("Favourite apps", { prefs.favs.size.toString() }) { push(favPickerScreen()) })
             addView(row("Wallpaper", { "" }) { push(wallpaperScreen()) })
-            addView(row("Wi-Fi", { wifiState() }) { toggleWifi() })
-            addView(row("Paksa landscape semua apl", { if (prefs.forceLandscape) "HIDUP" else "MATI" }) {
+            addView(row("Wi-Fi (tap to toggle)", { wifiState() }) { toggleWifi() })
+            addView(row("Force landscape for all apps", { if (prefs.forceLandscape) "ON" else "OFF" }) {
                 toggleForceLandscape()
             })
-            addView(row("Kemas kini Elena Launcher", { if (updateInfo != null) "ADA BARU" else "" }) {
+            addView(row("VR mirror for other apps (experimental)", { if (MirrorService.running) "ACTIVE" else "OFF" }) {
+                push(mirrorScreen())
+            })
+            addView(row("Permissions", { "" }) { push(permissionsScreen()) })
+            addView(row("Check for updates", { if (updateInfo != null) "NEW VERSION" else "" }) {
                 push(updateScreen())
             })
-            addView(row("Jadikan launcher lalai", { "" }) {
+            addView(row("Set as default launcher", { "" }) {
                 try {
                     startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
                 } catch (e: Exception) {
-                    say("Buka Tetapan > Apl > Apl lalai > Apl Home")
+                    say("Open Android Settings > Apps > Default apps > Home app")
                 }
             })
-            addView(row("Tetapan Android", { "" }) { startActivity(Intent(Settings.ACTION_SETTINGS)) })
+            addView(row("Android settings", { "" }) { startActivity(Intent(Settings.ACTION_SETTINGS)) })
             val about = lbl("Elena Launcher v" + BuildConfig.VERSION_NAME, 12f, T.sub)
             about.setPadding(dp(4), dp(10), 0, 0)
             addView(about)
         }
     })
 
-    private fun vrAdjustScreen(): Screen = Screen({
-        page("Laras paparan VR") {
+    private fun vrSettingsScreen(): Screen = Screen({
+        page("VR settings") {
             val tip = lbl(
-                "Kiri/kanan pada setiap baris untuk laras (atau butang − / +). " +
-                    "Paparan kiri = salinan kanan.", 12f, T.sub
+                "Preview stays on while you are here. Left/Right on a row (or − / +) to adjust. " +
+                    "Left eye is a copy of the right eye.", 12f, T.sub
             )
             tip.setPadding(dp(4), 0, 0, dp(8))
             addView(tip)
-            addView(adjRow("Saiz", { prefs.vrScale }, { prefs.vrScale = it }, 50, 110, 5) { "$it%" })
-            addView(adjRow("Jarak mata (IPD)", { prefs.vrIpd }, { prefs.vrIpd = it }, -150, 150, 5) { "$it" })
-            addView(adjRow("Anjak menegak", { prefs.vrY }, { prefs.vrY = it }, -150, 150, 5) { "$it" })
-            addView(row("Nisbah paparan", { VrMath.NAMES[prefs.vrAspect.coerceIn(0, VrMath.NAMES.size - 1)] }) {
-                prefs.vrAspect = (prefs.vrAspect + 1) % VrMath.NAMES.size
-                applyVr()
+            addView(row("VR mode", { if (prefs.vrOn) "ON" else "OFF" }) { prefs.vrOn = !prefs.vrOn })
+            addView(adjRow("Ratio", { prefs.vrRatio }, { prefs.vrRatio = it }, 0, VrMath.NAMES.size - 1, 1) {
+                VrMath.NAMES[it]
             })
-            addView(row("Set semula", { "" }) {
-                prefs.vrScale = 90
-                prefs.vrIpd = 0
-                prefs.vrY = 0
-                prefs.vrAspect = 0
-                applyVr()
-                render()
+            addView(adjRow("Zoom", { prefs.vrScale }, { prefs.vrScale = it }, 50, 110, 5) { "$it%" })
+            addView(adjRow("Width (fine)", { prefs.vrW }, { prefs.vrW = it }, 60, 140, 2) { "$it%" })
+            addView(adjRow("Height (fine)", { prefs.vrH }, { prefs.vrH = it }, 60, 140, 2) { "$it%" })
+            addView(adjRow("Eye distance (IPD)", { prefs.vrIpd }, { prefs.vrIpd = it }, -150, 150, 4) { "$it" })
+            addView(adjRow("Vertical position", { prefs.vrY }, { prefs.vrY = it }, -150, 150, 4) { "$it" })
+            addView(row("Keypad mapping", { "" }) { push(keymapScreen()) })
+            addView(row("Reset VR settings", { "" }) {
+                push(confirmScreen("Reset VR settings?", "Ratio, zoom, size, IPD and position go back to default.", "Reset") {
+                    prefs.resetVr()
+                    applyVr()
+                    render()
+                })
             })
         }
     }, onLeave = {
@@ -656,19 +844,83 @@ class MainActivity : Activity() {
         applyVr()
     })
 
+    private fun keymapScreen(): Screen = Screen({
+        page("Keypad mapping") {
+            val tip = lbl(
+                "Tap an action, then press the gamepad or keypad button you want. " +
+                    "D-pad, A / OK and Back always navigate and cannot be remapped.", 12f, T.sub
+            )
+            tip.setPadding(dp(4), 0, 0, dp(8))
+            addView(tip)
+            for (a in KeyMap.ACTIONS) {
+                addView(row(KeyMap.TITLES[a] ?: a, { KeyMap.keyName(prefs.keyFor(a)) }) {
+                    captureAction = a
+                    push(captureScreen(a))
+                })
+            }
+            addView(row("Reset to defaults", { "" }) {
+                push(confirmScreen("Reset keypad mapping?", "All buttons go back to default.", "Reset") {
+                    prefs.resetKeys()
+                    render()
+                })
+            })
+        }
+    })
+
+    private fun captureScreen(a: String): Screen = Screen({
+        page("Press a button") {
+            addV(lbl("Press the button to use for:\n" + (KeyMap.TITLES[a] ?: a), 16f))
+            addV(lbl("Press the system Back button, or tap Cancel, to keep the current mapping.", 12f, T.sub))
+            addV(btn("Clear this mapping") {
+                prefs.setKey(a, 0)
+                pop()
+            })
+            addV(btn("Cancel") { pop() })
+        }
+    }, onLeave = { captureAction = null })
+
+    private fun permissionsScreen(): Screen = Screen({
+        page("Permissions") {
+            val tip = lbl(
+                "Android shows these system screens outside VR view. Grant them once, with VR mode off.",
+                12f, T.sub
+            )
+            tip.setPadding(dp(4), 0, 0, dp(8))
+            addView(tip)
+            addView(row("Install apps (for updates)", { granted(packageManager.canRequestPackageInstalls()) }) {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                )
+            })
+            addView(row("Display over other apps (VR mirror)", { granted(Settings.canDrawOverlays(this@MainActivity)) }) {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                )
+            })
+            addView(row("Modify system settings (force landscape)", { granted(Settings.System.canWrite(this@MainActivity)) }) {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+                )
+            })
+            addView(row("Photos (wallpaper gallery)", { granted(hasPhotoPerm()) }) { requestPhotoPerm() })
+        }
+    })
+
+    private fun granted(b: Boolean): String = if (b) "GRANTED" else "TAP TO GRANT"
+
     private fun mirrorScreen(): Screen = Screen({
-        page("Mirror VR (eksperimen)") {
+        page("VR mirror (experimental)") {
             val info = lbl(
-                "Untuk guna apl lain dalam VR:\n" +
-                    "1. Buka Recents, pilih Split screen. Letak apl yang abang nak guna di sebelah KANAN.\n" +
-                    "2. Tekan Mula di bawah. Sebelah KIRI akan jadi salinan sebelah kanan.\n" +
-                    "3. Bila Android tanya kebenaran rakam skrin, pilih 'Seluruh skrin'.\n" +
-                    "Saiz dan jarak salinan boleh dilaras di Laras paparan VR.", 13f, T.sub
+                "To use another app in VR:\n" +
+                    "1. Open Recents and choose Split screen. Put the app you want on the RIGHT.\n" +
+                    "2. Tap Start below. The LEFT side becomes a copy of the right side.\n" +
+                    "3. When Android asks to record the screen, choose \"Entire screen\".\n" +
+                    "Size and position of the copy follow your VR settings.", 13f, T.sub
             )
             info.setLineSpacing(0f, 1.15f)
             info.setPadding(dp(4), 0, 0, dp(10))
             addView(info)
-            addView(row("Mirror", { if (MirrorService.running) "AKTIF (tekan untuk henti)" else "MATI (tekan untuk mula)" }) {
+            addView(row("Mirror", { if (MirrorService.running) "ACTIVE (tap to stop)" else "OFF (tap to start)" }) {
                 if (MirrorService.running) MirrorService.stop(this@MainActivity) else startMirror()
             })
         }
@@ -676,7 +928,7 @@ class MainActivity : Activity() {
 
     private fun startMirror() {
         if (!Settings.canDrawOverlays(this)) {
-            say("Benarkan 'Paparan atas apl lain' untuk Elena, kemudian cuba semula")
+            say("Allow \"Display over other apps\" for Elena, then try again")
             startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
@@ -716,7 +968,7 @@ class MainActivity : Activity() {
 
     private fun wallpaperScreen(): Screen = Screen({
         page("Wallpaper") {
-            val l1 = lbl("Pilih warna:", 14f, T.sub)
+            val l1 = lbl("Colours:", 13f, T.sub)
             l1.setPadding(dp(4), 0, 0, dp(6))
             addView(l1)
             val sw = LinearLayout(this@MainActivity)
@@ -729,7 +981,7 @@ class MainActivity : Activity() {
                 outer.isClickable = true
                 val inner = View(this@MainActivity)
                 inner.background = presetDrawable(i)
-                outer.addView(inner, LinearLayout.LayoutParams(dp(72), dp(48)))
+                outer.addView(inner, LinearLayout.LayoutParams(dp(64), dp(44)))
                 outer.setOnClickListener {
                     prefs.wallPreset = i
                     prefs.wallMode = 0
@@ -745,22 +997,148 @@ class MainActivity : Activity() {
             val hlp = LinearLayout.LayoutParams(MATCH, WRAP)
             hlp.bottomMargin = dp(10)
             addView(hs, hlp)
-            addView(row("Pilih gambar dari galeri", { "" }) { pickWallpaper() })
-            addView(row("Guna warna sahaja", { "" }) {
+            addView(row("Choose a photo", { "" }) { push(galleryScreen()) })
+            addView(row("Use colour only", { "" }) {
                 prefs.wallMode = 0
                 applyWallpaper()
             })
         }
     })
 
-    private fun pickWallpaper() {
+    private fun photoPerm(): String =
+        if (Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_IMAGES"
+        else android.Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun hasPhotoPerm(): Boolean =
+        checkSelfPermission(photoPerm()) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestPhotoPerm() {
+        requestPermissions(arrayOf(photoPerm()), REQ_PERM)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_PERM) {
+            refreshValues()
+            if (stack.size > 1) render()
+        }
+    }
+
+    /** Pemilih gambar dalam apl, supaya kekal dalam paparan VR dan boleh guna keypad. */
+    private fun galleryScreen(): Screen = Screen({
+        page("Choose a photo") {
+            if (!hasPhotoPerm()) {
+                addV(lbl("Elena needs access to your photos to show them here.", 14f, T.sub))
+                addV(btn("Allow photo access") { requestPhotoPerm() })
+            } else {
+                val grid = LinearLayout(this@MainActivity)
+                grid.orientation = LinearLayout.VERTICAL
+                addView(grid)
+                loadGallery(grid)
+            }
+            addView(row("Use the system picker instead", { "" }) { pickWallpaperSystem() })
+        }
+    })
+
+    private fun loadGallery(grid: LinearLayout) {
+        Thread {
+            val ids = ArrayList<Long>()
+            try {
+                contentResolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Images.Media._ID), null, null, "date_added DESC"
+                )?.use { c ->
+                    while (c.moveToNext() && ids.size < 60) ids.add(c.getLong(0))
+                }
+            } catch (e: Exception) {
+            }
+            val uris = ids.map { ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, it) }
+            val views = ArrayList<ImageView>()
+            runOnUiThread {
+                if (uris.isEmpty()) {
+                    grid.addView(lbl("No photos found.", 14f, T.sub))
+                    return@runOnUiThread
+                }
+                var line: LinearLayout? = null
+                for ((i, uri) in uris.withIndex()) {
+                    if (i % 3 == 0) {
+                        val l = LinearLayout(this)
+                        l.orientation = LinearLayout.HORIZONTAL
+                        grid.addView(l, LinearLayout.LayoutParams(MATCH, WRAP))
+                        line = l
+                    }
+                    val outer = LinearLayout(this)
+                    outer.setPadding(dp(3), dp(3), dp(3), dp(3))
+                    outer.background = focusBg(this, 10)
+                    outer.isFocusable = true
+                    outer.isClickable = true
+                    val img = ImageView(this)
+                    img.scaleType = ImageView.ScaleType.CENTER_CROP
+                    img.setBackgroundColor(0x33FFFFFF)
+                    outer.addView(img, LinearLayout.LayoutParams(MATCH, dp(84)))
+                    outer.setOnClickListener { chooseWallpaper(uri) }
+                    val lp = LinearLayout.LayoutParams(0, WRAP, 1f)
+                    lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+                    line?.addView(outer, lp)
+                    views.add(img)
+                }
+                // Isi baki sel kosong pada baris terakhir supaya lebar sama.
+                val rest = (3 - uris.size % 3) % 3
+                for (k in 0 until rest) {
+                    val sp = View(this)
+                    line?.addView(sp, LinearLayout.LayoutParams(0, dp(1), 1f))
+                }
+            }
+            Thread.sleep(300)
+            for ((i, uri) in uris.withIndex()) {
+                val bmp = thumb(uri) ?: continue
+                runOnUiThread {
+                    if (i < views.size) views[i].setImageBitmap(bmp)
+                }
+            }
+        }.start()
+    }
+
+    private fun thumb(uri: Uri): Bitmap? {
+        try {
+            val o = BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+            var s = 1
+            while (maxOf(o.outWidth, o.outHeight) / s > 300) s *= 2
+            val o2 = BitmapFactory.Options()
+            o2.inSampleSize = s
+            return contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o2) }
+        } catch (e: Exception) {
+            return null
+        }
+    }
+
+    private fun chooseWallpaper(uri: Uri) {
+        say("Applying wallpaper…")
+        Thread {
+            val ok = saveWallpaper(uri)
+            runOnUiThread {
+                if (ok) {
+                    prefs.wallMode = 1
+                    applyWallpaper()
+                    say("Wallpaper changed")
+                    pop()
+                } else {
+                    say("Could not use that photo")
+                }
+            }
+        }.start()
+    }
+
+    private fun pickWallpaperSystem() {
         val i = Intent(Intent.ACTION_GET_CONTENT)
         i.type = "image/*"
         i.addCategory(Intent.CATEGORY_OPENABLE)
         try {
             startActivityForResult(i, REQ_WALL)
         } catch (e: Exception) {
-            say("Tiada apl galeri / pemilih fail")
+            say("No gallery or file picker found")
         }
     }
 
@@ -787,68 +1165,64 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_WALL && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            Thread {
-                val ok = saveWallpaper(uri)
-                runOnUiThread {
-                    if (ok) {
-                        prefs.wallMode = 1
-                        applyWallpaper()
-                        say("Wallpaper ditukar")
-                    } else {
-                        say("Gagal guna gambar itu")
-                    }
-                }
-            }.start()
+            chooseWallpaper(uri)
         } else if (requestCode == REQ_PROJ) {
             if (resultCode == RESULT_OK && data != null) {
                 MirrorService.start(this, resultCode, data)
-                say("Mirror VR dimulakan")
+                say("VR mirror started")
                 ui.postDelayed({ refreshValues() }, 900)
             } else {
-                say("Kebenaran rakam skrin tidak diberi")
+                say("Screen recording permission was not granted")
             }
         }
     }
 
-    // ───────────────────────────── Wi-Fi & orientasi ─────────────────────────────
+    // ───────────────────────────── Wi-Fi & orientation ─────────────────────────────
 
     private fun wifiMgr(): WifiManager =
         applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
-    private fun wifiState(): String = try {
-        if (wifiMgr().isWifiEnabled) "HIDUP" else "MATI"
+    private fun wifiOn(): Boolean = try {
+        wifiMgr().isWifiEnabled
     } catch (e: Exception) {
-        "?"
+        false
     }
+
+    private fun wifiState(): String = if (wifiOn()) "ON" else "OFF"
 
     @Suppress("DEPRECATION")
     private fun toggleWifi() {
-        if (Build.VERSION.SDK_INT < 29) {
+        val target = !wifiOn()
+        var ok = false
+        try {
+            ok = wifiMgr().setWifiEnabled(target)
+        } catch (e: Exception) {
+            ok = false
+        }
+        if (ok) {
+            say("Wi-Fi turning " + (if (target) "on" else "off"))
+        } else {
+            say("Android blocked direct toggle. Opening the Wi-Fi panel.")
+            val action = if (Build.VERSION.SDK_INT >= 30) {
+                "android.settings.panel.action.WIFI"
+            } else {
+                "android.settings.panel.action.INTERNET_CONNECTIVITY"
+            }
             try {
-                val w = wifiMgr()
-                w.isWifiEnabled = !w.isWifiEnabled
-                say("Wi-Fi " + (if (w.isWifiEnabled) "dihidupkan" else "dimatikan"))
+                startActivity(Intent(action))
             } catch (e: Exception) {
                 startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
             }
-            return
         }
-        // Android 10+ tak benarkan apl on/off Wi-Fi terus; buka panel Wi-Fi sistem (ada suis).
-        val action = if (Build.VERSION.SDK_INT >= 30) {
-            "android.settings.panel.action.WIFI"
-        } else {
-            "android.settings.panel.action.INTERNET_CONNECTIVITY"
-        }
-        try {
-            startActivity(Intent(action))
-        } catch (e: Exception) {
-            startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-        }
+        ui.postDelayed({
+            refreshStatus()
+            refreshValues()
+        }, 1500)
     }
 
     private fun toggleForceLandscape() {
         if (!Settings.System.canWrite(this)) {
-            say("Benarkan 'Ubah tetapan sistem' untuk Elena, kemudian cuba semula")
+            say("Allow \"Modify system settings\" for Elena, then try again")
             startActivity(
                 Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
             )
@@ -858,14 +1232,14 @@ class MainActivity : Activity() {
         if (prefs.forceLandscape) {
             Settings.System.putInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
             Settings.System.putInt(contentResolver, Settings.System.USER_ROTATION, Surface.ROTATION_90)
-            say("Apl dipaksa landscape (apl yang kunci potret mungkin kekal)")
+            say("Apps forced to landscape (apps that lock portrait may stay portrait)")
         } else {
             Settings.System.putInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1)
-            say("Putaran skrin dikembalikan auto")
+            say("Screen rotation back to auto")
         }
     }
 
-    // ───────────────────────────── kemas kini ─────────────────────────────
+    // ───────────────────────────── updates ─────────────────────────────
 
     private fun checkUpdateSilently() {
         Thread {
@@ -875,29 +1249,29 @@ class MainActivity : Activity() {
                 if (info != null && info.code > BuildConfig.VERSION_CODE) {
                     updateInfo = info
                     refreshStatus()
-                    say("Kemas kini baharu tersedia (" + info.tag + ")")
+                    say("New version available (" + info.tag + ")")
                 }
             }
         }.start()
     }
 
     private fun updateScreen(): Screen = Screen({
-        page("Kemas kini") {
-            addV(lbl("Versi dipasang: " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")", 15f))
+        page("Update") {
+            addV(lbl("Installed: " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")", 15f))
             val status = lbl(
-                if (updateInfo != null) "Ada versi baharu: " + updateInfo!!.tag else "Tekan 'Semak kemas kini'.",
+                if (updateInfo != null) "New version available: " + updateInfo!!.tag else "Tap \"Check for updates\".",
                 14f, T.sub
             )
             addV(status)
-            val install = btn("Muat turun dan pasang") { doInstall(status) }
+            val install = btn("Download and install") { doInstall(status) }
             install.visibility = if (updateInfo != null) View.VISIBLE else View.GONE
-            addV(btn("Semak kemas kini") { checkUpdate(status, install) })
+            addV(btn("Check for updates") { checkUpdate(status, install) })
             addV(install)
         }
     })
 
     private fun checkUpdate(status: TextView, install: View) {
-        status.text = "Menyemak…"
+        status.text = "Checking…"
         Thread {
             val r = runCatching { Updater.latest() }
             runOnUiThread {
@@ -905,16 +1279,16 @@ class MainActivity : Activity() {
                     onSuccess = { info ->
                         if (info != null && info.code > BuildConfig.VERSION_CODE) {
                             updateInfo = info
-                            status.text = "Ada versi baharu: " + info.tag
+                            status.text = "New version available: " + info.tag
                             install.visibility = View.VISIBLE
                         } else {
                             updateInfo = null
-                            status.text = "Sudah versi terkini."
+                            status.text = "You are on the latest version."
                             install.visibility = View.GONE
                         }
                         refreshStatus()
                     },
-                    onFailure = { e -> status.text = "Gagal semak: " + (e.message ?: "tiada internet?") }
+                    onFailure = { e -> status.text = "Check failed: " + (e.message ?: "no internet?") }
                 )
             }
         }.start()
@@ -925,25 +1299,25 @@ class MainActivity : Activity() {
         val have = downloaded
         if (have != null && have.exists()) {
             if (!Updater.install(this, have)) {
-                status.text = "Benarkan 'pasang apl tidak diketahui' untuk Elena, kemudian tekan semula."
+                status.text = "Allow \"Install unknown apps\" for Elena, then tap again."
             }
             return
         }
-        status.text = "Memuat turun 0%"
+        status.text = "Downloading 0%"
         Thread {
             try {
                 val f = Updater.download(this, info.url) { p ->
-                    runOnUiThread { status.text = "Memuat turun $p%" }
+                    runOnUiThread { status.text = "Downloading $p%" }
                 }
                 downloaded = f
                 runOnUiThread {
-                    status.text = "Siap. Membuka pemasang…"
+                    status.text = "Done. Opening the installer…"
                     if (!Updater.install(this, f)) {
-                        status.text = "Benarkan 'pasang apl tidak diketahui' untuk Elena, kemudian tekan semula."
+                        status.text = "Allow \"Install unknown apps\" for Elena, then tap again."
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Gagal muat turun: " + (e.message ?: "ralat") }
+                runOnUiThread { status.text = "Download failed: " + (e.message ?: "error") }
             }
         }.start()
     }
