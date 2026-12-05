@@ -60,7 +60,7 @@ class MirrorView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val s = prefs.vrScale / 100f
         cw *= s * prefs.vrW / 100f
         ch *= s * prefs.vrH / 100f
-        val cx = eyeW / 2f + prefs.vrIpd
+        val cx = eyeW / 2f + prefs.vrIpd + prefs.vrX
         val cy = eyeH / 2f + prefs.vrY
         dst.set(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
         src.set(srcLeft, 0, srcLeft + srcW, srcH)

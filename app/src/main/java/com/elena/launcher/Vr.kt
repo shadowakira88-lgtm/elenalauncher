@@ -43,6 +43,7 @@ class VrLayout(ctx: Context) : ViewGroup(ctx) {
     private var scalePct = 90
     private var ipd = 0
     private var yOff = 0
+    private var xOff = 0
     private var ratio = 2
     private var wAdj = 100
     private var hAdj = 100
@@ -55,7 +56,8 @@ class VrLayout(ctx: Context) : ViewGroup(ctx) {
         setBackgroundColor(Color.BLACK)
     }
 
-    fun configure(vr: Boolean, scale: Int, ipd: Int, y: Int, ratio: Int, wAdj: Int, hAdj: Int) {
+    fun configure(vr: Boolean, scale: Int, ipd: Int, y: Int, ratio: Int, wAdj: Int, hAdj: Int, x: Int = 0) {
+        this.xOff = x
         this.vr = vr
         this.scalePct = scale
         this.ipd = ipd
@@ -73,8 +75,8 @@ class VrLayout(ctx: Context) : ViewGroup(ctx) {
         val cw = sz[0].toInt().coerceIn(1, (eyeW).toInt().coerceAtLeast(1))
         val ch = sz[1].toInt().coerceIn(1, h.coerceAtLeast(1))
         val cy = h / 2 + yOff
-        val lcx = (eyeW / 2f + ipd).toInt()
-        val rcx = (eyeW + eyeW / 2f - ipd).toInt()
+        val lcx = (eyeW / 2f + ipd + xOff).toInt()
+        val rcx = (eyeW + eyeW / 2f - ipd + xOff).toInt()
         leftR.set(lcx - cw / 2, cy - ch / 2, lcx - cw / 2 + cw, cy - ch / 2 + ch)
         rightR.set(rcx - cw / 2, cy - ch / 2, rcx - cw / 2 + cw, cy - ch / 2 + ch)
     }

@@ -534,7 +534,7 @@ class MainActivity : Activity() {
     private fun applyVr() {
         vrLayout.configure(
             prefs.vrOn || previewVr, prefs.vrScale, prefs.vrIpd, prefs.vrY,
-            prefs.vrRatio, prefs.vrW, prefs.vrH
+            prefs.vrRatio, prefs.vrW, prefs.vrH, prefs.vrX
         )
         refreshStatus()
     }
@@ -1028,6 +1028,7 @@ class MainActivity : Activity() {
             addView(adjRow("Width (fine)", { prefs.vrW }, { prefs.vrW = it }, 60, 140, 2) { "$it%" })
             addView(adjRow("Height (fine)", { prefs.vrH }, { prefs.vrH = it }, 60, 140, 2) { "$it%" })
             addView(adjRow("Eye distance (IPD)", { prefs.vrIpd }, { prefs.vrIpd = it }, -150, 150, 4) { "$it" })
+            addView(adjRow("Horizontal position", { prefs.vrX }, { prefs.vrX = it }, -150, 150, 4) { "$it" })
             addView(adjRow("Vertical position", { prefs.vrY }, { prefs.vrY = it }, -150, 150, 4) { "$it" })
             addView(row("Keypad mapping", { "" }) { push(keymapScreen()) })
             addView(row("Reset VR settings", { "" }) {

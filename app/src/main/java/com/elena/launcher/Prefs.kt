@@ -21,6 +21,11 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getInt("vrIpd", 0)
         set(v) { sp.edit().putInt("vrIpd", v).apply() }
 
+    /** Anjakan mendatar (kedua-dua mata ke arah sama), piksel. */
+    var vrX: Int
+        get() = sp.getInt("vrX", 0)
+        set(v) { sp.edit().putInt("vrX", v).apply() }
+
     /** Anjakan menegak, piksel. */
     var vrY: Int
         get() = sp.getInt("vrY", 0)
@@ -71,7 +76,7 @@ class Prefs private constructor(ctx: Context) {
     }
 
     fun resetVr() {
-        sp.edit().remove("vrScale").remove("vrIpd").remove("vrY")
+        sp.edit().remove("vrScale").remove("vrIpd").remove("vrY").remove("vrX")
             .remove("vrRatio").remove("vrW").remove("vrH").apply()
     }
 
