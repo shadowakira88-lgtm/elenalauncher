@@ -84,8 +84,18 @@ class MainActivity : Activity() {
         homeHeld = true
         exitLauncher()
     }
-    private var stickCode = 0
-    private var stickMs = 0L
+    private var axisDir = 0
+    private var axisBlock = false
+    private val axisRepeat = object : Runnable {
+        override fun run() {
+            if (axisDir != 0 && !axisBlock) {
+                onAxisDir(axisDir)
+                ui.postDelayed(this, 130)
+            }
+        }
+    }
+    private var testLog: TextView? = null
+    private val testLines = ArrayList<String>()
 
     private val homeView: View by lazy { buildHome() }
     private val homeScreen = Screen({ homeView })
@@ -266,6 +276,14 @@ class MainActivity : Activity() {
     // ───────────────────────────── keypad / gamepad ─────────────────────────────
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (testLog != null && e.keyCode != KeyEvent.KEYCODE_BACK) {
+            logInput(
+                "KEY " + (if (e.action == KeyEvent.ACTION_DOWN) "DOWN " else "UP   ") +
+                    KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_") + " (" + e.keyCode + ")" +
+                    "  src=0x" + Integer.toHexString(e.source) + "  dev=" + (e.device?.name ?: "?")
+            )
+            return true
+        }
         val cap = captureAction
         if (cap != null) {
             if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
@@ -349,8 +367,56 @@ class MainActivity : Activity() {
 
     /** Hantar kekunci terus ke sistem (tanpa melalui pemetaan) supaya tiada gelung. */
     private fun injectKey(code: Int) {
-        super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        val handled = super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        // Kekunci tiruan tidak melalui ViewRootImpl, jadi gerakkan fokus sendiri.
+        if (!handled) navigate(code)
+    }
+
+    private fun navigate(code: Int) {
+        val dir = when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            else -> return
+        }
+        val f = currentFocus
+        if (f == null) {
+            if (stack.size == 1) focusHome() else host.getChildAt(0)?.requestFocus()
+            return
+        }
+        val next = f.focusSearch(dir)
+        if (next != null && next !== f) next.requestFocus(dir)
+    }
+
+    private fun logInput(line: String) {
+        testLines.add(line)
+        while (testLines.size > 9) testLines.removeAt(0)
+        testLog?.text = testLines.joinToString("\n")
+    }
+
+    /** Arah HAT / joystick: tangkap untuk mapping, atau gerakkan fokus. */
+    private fun onAxisDir(dir: Int) {
+        val cap = captureAction
+        if (cap != null) {
+            axisBlock = true
+            handleCapture(cap, dir)
+            return
+        }
+        val act = KeyMap.actionFor(prefs, dir)
+        val code: Int? = if (act != null) {
+            KeyMap.NAV_CODE[act]
+        } else {
+            when (dir) {
+                KeyMap.AX_UP -> KeyEvent.KEYCODE_DPAD_UP
+                KeyMap.AX_DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+                KeyMap.AX_LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+                KeyMap.AX_RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+                else -> null
+            }
+        }
+        if (code != null) injectKey(code)
     }
 
     private fun scrollTop() {
@@ -363,26 +429,53 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Joystick kiri digunakan sebagai D-pad. */
+    /** D-pad keypad yang dihantar sebagai paksi HAT, serta joystick kiri / kanan, digunakan sebagai D-pad. */
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if ((ev.source and InputDevice.SOURCE_JOYSTICK) != 0 && ev.action == MotionEvent.ACTION_MOVE) {
-            val x = ev.getAxisValue(MotionEvent.AXIS_X)
-            val y = ev.getAxisValue(MotionEvent.AXIS_Y)
-            val code = when {
-                x > 0.6f -> KeyEvent.KEYCODE_DPAD_RIGHT
-                x < -0.6f -> KeyEvent.KEYCODE_DPAD_LEFT
-                y > 0.6f -> KeyEvent.KEYCODE_DPAD_DOWN
-                y < -0.6f -> KeyEvent.KEYCODE_DPAD_UP
-                else -> 0
+        if (ev.isFromSource(InputDevice.SOURCE_JOYSTICK) && ev.actionMasked == MotionEvent.ACTION_MOVE) {
+            if (testLog != null) {
+                logInput(
+                    "MOTION src=0x" + Integer.toHexString(ev.source) + "  dev=" + (ev.device?.name ?: "?") +
+                        "\n   hat=(" + "%.1f".format(ev.getAxisValue(MotionEvent.AXIS_HAT_X)) + "," +
+                        "%.1f".format(ev.getAxisValue(MotionEvent.AXIS_HAT_Y)) + ")" +
+                        "  L=(" + "%.1f".format(ev.getAxisValue(MotionEvent.AXIS_X)) + "," +
+                        "%.1f".format(ev.getAxisValue(MotionEvent.AXIS_Y)) + ")" +
+                        "  R=(" + "%.1f".format(ev.getAxisValue(MotionEvent.AXIS_Z)) + "," +
+                        "%.1f".format(ev.getAxisValue(MotionEvent.AXIS_RZ)) + ")"
+                )
+                return true
             }
-            if (code == 0) {
-                stickCode = 0
+            val hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X)
+            val hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y)
+            val lx = ev.getAxisValue(MotionEvent.AXIS_X)
+            val ly = ev.getAxisValue(MotionEvent.AXIS_Y)
+            val rx = ev.getAxisValue(MotionEvent.AXIS_Z)
+            val ry = ev.getAxisValue(MotionEvent.AXIS_RZ)
+            var x = 0f
+            var y = 0f
+            if (maxOf(Math.abs(hx), Math.abs(hy)) > 0.5f) {
+                x = hx
+                y = hy
+            } else if (maxOf(Math.abs(lx), Math.abs(ly)) > 0.6f) {
+                x = lx
+                y = ly
+            } else if (maxOf(Math.abs(rx), Math.abs(ry)) > 0.6f) {
+                x = rx
+                y = ry
+            }
+            val dir = if (x == 0f && y == 0f) {
+                0
+            } else if (Math.abs(x) >= Math.abs(y)) {
+                if (x > 0f) KeyMap.AX_RIGHT else KeyMap.AX_LEFT
             } else {
-                val now = SystemClock.uptimeMillis()
-                if (code != stickCode || now - stickMs > 220) {
-                    stickCode = code
-                    stickMs = now
-                    injectKey(code)
+                if (y > 0f) KeyMap.AX_DOWN else KeyMap.AX_UP
+            }
+            if (dir == 0) axisBlock = false
+            if (dir != axisDir) {
+                axisDir = dir
+                ui.removeCallbacks(axisRepeat)
+                if (dir != 0 && !axisBlock) {
+                    onAxisDir(dir)
+                    ui.postDelayed(axisRepeat, 380)
                 }
             }
             return true
@@ -959,6 +1052,7 @@ class MainActivity : Activity() {
             )
             tip.setPadding(dp(4), 0, 0, dp(8))
             addView(tip)
+            addView(row("Input test (see what your keypad sends)", { "" }) { push(inputTestScreen()) })
             for (a in KeyMap.ACTIONS) {
                 addView(row(KeyMap.TITLES[a] ?: a, {
                     val c = prefs.keyFor(a)
@@ -976,6 +1070,21 @@ class MainActivity : Activity() {
             })
         }
     })
+
+    private fun inputTestScreen(): Screen = Screen({
+        page("Input test") {
+            addV(
+                lbl(
+                    "Press buttons, move the D-pad or sticks on your keypad. What Android receives is shown " +
+                        "below. Use the Back button on screen to leave.", 12f, T.sub
+                )
+            )
+            val tv = lbl("(nothing yet)", 12f)
+            testLines.clear()
+            testLog = tv
+            addV(tv)
+        }
+    }, onLeave = { testLog = null })
 
     private fun captureScreen(a: String): Screen = Screen({
         page("Press a button") {

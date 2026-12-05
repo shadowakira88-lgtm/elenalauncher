@@ -4,6 +4,12 @@ import android.view.KeyEvent
 
 /** Tindakan launcher yang boleh dipetakan ke butang keypad / gamepad. */
 object KeyMap {
+    /** Kod maya untuk arah HAT / joystick (keypad yang hantar D-pad sebagai paksi, bukan butang). */
+    const val AX_UP = -1
+    const val AX_DOWN = -2
+    const val AX_LEFT = -3
+    const val AX_RIGHT = -4
+
     val ACTIONS = arrayOf(
         "up", "down", "left", "right", "select",
         "back", "home", "settings", "vr", "menu", "wifi", "pgup", "pgdn", "top"
@@ -72,7 +78,7 @@ object KeyMap {
      * ditetapkan semula melalui tindakan D-pad / OK, supaya pengguna tidak terkunci.
      */
     fun reserved(code: Int, action: String): Boolean =
-        code in SYSTEM || (action !in NAV && code in NATIVE_NAV)
+        code in SYSTEM || (action !in NAV && (code in NATIVE_NAV || code < 0))
 
     fun actionFor(prefs: Prefs, code: Int): String? {
         if (code == 0) return null
@@ -82,6 +88,12 @@ object KeyMap {
         return null
     }
 
-    fun keyName(code: Int): String =
-        if (code == 0) "Not set" else KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
+    fun keyName(code: Int): String = when (code) {
+        0 -> "Not set"
+        AX_UP -> "HAT / stick UP"
+        AX_DOWN -> "HAT / stick DOWN"
+        AX_LEFT -> "HAT / stick LEFT"
+        AX_RIGHT -> "HAT / stick RIGHT"
+        else -> KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
+    }
 }
