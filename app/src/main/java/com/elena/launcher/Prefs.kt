@@ -36,14 +36,61 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getInt("vrRatio", 2)
         set(v) { sp.edit().putInt("vrRatio", v).apply() }
 
-    /** Laras halus lebar / tinggi, peratus. */
-    var vrW: Int
-        get() = sp.getInt("vrW", 100)
-        set(v) { sp.edit().putInt("vrW", v).apply() }
+    // ---- VR calibration shared with the other Elena apps ----
+    // vrScale = UI size, vrIpd = eye distance, vrX = horizontal shift, vrY = vertical shift (older keys kept)
 
-    var vrH: Int
-        get() = sp.getInt("vrH", 100)
-        set(v) { sp.edit().putInt("vrH", v).apply() }
+    /** System zoom (both eyes), percent. */
+    var vrSys: Int
+        get() = sp.getInt("vrSys", 100)
+        set(v) { sp.edit().putInt("vrSys", v).apply() }
+
+    /** View resize: size of the frame of each eye, percent ("both" sides). */
+    var vrBoxW: Int
+        get() = sp.getInt("vrBoxW", 100)
+        set(v) { sp.edit().putInt("vrBoxW", v).apply() }
+
+    var vrBoxH: Int
+        get() = sp.getInt("vrBoxH", 100)
+        set(v) { sp.edit().putInt("vrBoxH", v).apply() }
+
+    /** View resize from one side only: percent trimmed from that edge of the frame. */
+    var vrCutL: Int
+        get() = sp.getInt("vrCutL", 0)
+        set(v) { sp.edit().putInt("vrCutL", v).apply() }
+
+    var vrCutR: Int
+        get() = sp.getInt("vrCutR", 0)
+        set(v) { sp.edit().putInt("vrCutR", v).apply() }
+
+    var vrCutT: Int
+        get() = sp.getInt("vrCutT", 0)
+        set(v) { sp.edit().putInt("vrCutT", v).apply() }
+
+    var vrCutB: Int
+        get() = sp.getInt("vrCutB", 0)
+        set(v) { sp.edit().putInt("vrCutB", v).apply() }
+
+    /** Per-eye calibration, pixels. */
+    var vrLx: Int
+        get() = sp.getInt("vrLx", 0)
+        set(v) { sp.edit().putInt("vrLx", v).apply() }
+
+    var vrLy: Int
+        get() = sp.getInt("vrLy", 0)
+        set(v) { sp.edit().putInt("vrLy", v).apply() }
+
+    var vrRx: Int
+        get() = sp.getInt("vrRx", 0)
+        set(v) { sp.edit().putInt("vrRx", v).apply() }
+
+    var vrRy: Int
+        get() = sp.getInt("vrRy", 0)
+        set(v) { sp.edit().putInt("vrRy", v).apply() }
+
+    fun vrCfg(on: Boolean = vrOn, guide: Boolean = false) = VrCfg(
+        on, vrIpd, vrY, vrX, vrScale, vrSys, vrBoxW, vrCutL, vrCutR, vrBoxH, vrCutT, vrCutB,
+        vrLx, vrLy, vrRx, vrRy, vrRatio, guide
+    )
 
     /** 0 = warna/gradien, 1 = gambar pilihan. */
     var wallMode: Int
@@ -75,9 +122,12 @@ class Prefs private constructor(ctx: Context) {
         e.apply()
     }
 
+    /** Reset calibration: every VR value except the ratio and the on/off switch. */
     fun resetVr() {
         sp.edit().remove("vrScale").remove("vrIpd").remove("vrY").remove("vrX")
-            .remove("vrRatio").remove("vrW").remove("vrH").apply()
+            .remove("vrSys").remove("vrBoxW").remove("vrBoxH")
+            .remove("vrCutL").remove("vrCutR").remove("vrCutT").remove("vrCutB")
+            .remove("vrLx").remove("vrLy").remove("vrRx").remove("vrRy").apply()
     }
 
     companion object {

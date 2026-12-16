@@ -532,10 +532,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyVr() {
-        vrLayout.configure(
-            prefs.vrOn || previewVr, prefs.vrScale, prefs.vrIpd, prefs.vrY,
-            prefs.vrRatio, prefs.vrW, prefs.vrH, prefs.vrX
-        )
+        vrLayout.configure(prefs.vrCfg(prefs.vrOn || previewVr, previewVr))
         refreshStatus()
     }
 
@@ -1015,29 +1012,41 @@ class MainActivity : Activity() {
     private fun vrSettingsScreen(): Screen = Screen({
         page("VR settings") {
             val tip = lbl(
-                "Preview stays on while you are here. Left/Right on a row (or − / +) to adjust. " +
+                "Preview stays on while you are here. The yellow frame is the view of each eye: " +
+                    "match it to the lens frame of your goggles. Left/Right on a row (or − / +) to adjust. " +
                     "Left eye is a copy of the right eye.", 12f, T.sub
             )
             tip.setPadding(dp(4), 0, 0, dp(8))
             addView(tip)
             addView(row("VR mode", { if (prefs.vrOn) "ON" else "OFF" }) { prefs.vrOn = !prefs.vrOn })
-            addView(adjRow("Ratio", { prefs.vrRatio }, { prefs.vrRatio = it }, 0, VrMath.NAMES.size - 1, 1) {
-                VrMath.NAMES[it]
-            })
-            addView(adjRow("Zoom", { prefs.vrScale }, { prefs.vrScale = it }, 50, 110, 5) { "$it%" })
-            addView(adjRow("Width (fine)", { prefs.vrW }, { prefs.vrW = it }, 60, 140, 2) { "$it%" })
-            addView(adjRow("Height (fine)", { prefs.vrH }, { prefs.vrH = it }, 60, 140, 2) { "$it%" })
-            addView(adjRow("Eye distance (IPD)", { prefs.vrIpd }, { prefs.vrIpd = it }, -150, 150, 4) { "$it" })
-            addView(adjRow("Horizontal position", { prefs.vrX }, { prefs.vrX = it }, -150, 150, 4) { "$it" })
-            addView(adjRow("Vertical position", { prefs.vrY }, { prefs.vrY = it }, -150, 150, 4) { "$it" })
-            addView(row("Keypad mapping", { "" }) { push(keymapScreen()) })
-            addView(row("Reset VR settings", { "" }) {
-                push(confirmScreen("Reset VR settings?", "Ratio, zoom, size, IPD and position go back to default.", "Reset") {
+            // Same list, same order as ElenaKodi and Shadow Explorer.
+            addView(adjRow("Eye distance", { prefs.vrIpd }, { prefs.vrIpd = it }, -300, 300, 5) { "$it px" })
+            addView(adjRow("Vertical shift", { prefs.vrY }, { prefs.vrY = it }, -200, 200, 5) { "$it px" })
+            addView(adjRow("Horizontal shift", { prefs.vrX }, { prefs.vrX = it }, -300, 300, 5) { "$it px" })
+            addView(adjRow("UI size", { prefs.vrScale }, { prefs.vrScale = it }, 30, 110, 5) { "$it%" })
+            addView(adjRow("System zoom (both eyes)", { prefs.vrSys }, { prefs.vrSys = it }, 50, 150, 5) { "$it%" })
+            addView(adjRow("System view resize horizontal: both", { prefs.vrBoxW }, { prefs.vrBoxW = it }, 30, 100, 5) { "$it%" })
+            addView(adjRow("System view resize horizontal: right", { prefs.vrCutR }, { prefs.vrCutR = it }, 0, 60, 5) { "$it%" })
+            addView(adjRow("System view resize horizontal: left", { prefs.vrCutL }, { prefs.vrCutL = it }, 0, 60, 5) { "$it%" })
+            addView(adjRow("System view resize vertical: both", { prefs.vrBoxH }, { prefs.vrBoxH = it }, 30, 100, 5) { "$it%" })
+            addView(adjRow("System view resize vertical: up", { prefs.vrCutT }, { prefs.vrCutT = it }, 0, 60, 5) { "$it%" })
+            addView(adjRow("System view resize vertical: down", { prefs.vrCutB }, { prefs.vrCutB = it }, 0, 60, 5) { "$it%" })
+            addView(adjRow("Left eye: vertical", { prefs.vrLy }, { prefs.vrLy = it }, -150, 150, 1) { "$it px" })
+            addView(adjRow("Right eye: vertical", { prefs.vrRy }, { prefs.vrRy = it }, -150, 150, 1) { "$it px" })
+            addView(adjRow("Left eye: horizontal", { prefs.vrLx }, { prefs.vrLx = it }, -150, 150, 1) { "$it px" })
+            addView(adjRow("Right eye: horizontal", { prefs.vrRx }, { prefs.vrRx = it }, -150, 150, 1) { "$it px" })
+            addView(row("Reset calibration", { "" }) {
+                push(confirmScreen("Reset calibration?", "Eye distance, shifts, UI size, zoom, view resize and left/right eye calibration go back to default.", "Reset") {
                     prefs.resetVr()
                     applyVr()
                     render()
                 })
             })
+            // Launcher extras (below Reset calibration)
+            addView(adjRow("Ratio", { prefs.vrRatio }, { prefs.vrRatio = it }, 0, VrMath.NAMES.size - 1, 1) {
+                VrMath.NAMES[it]
+            })
+            addView(row("Keypad mapping", { "" }) { push(keymapScreen()) })
         }
     }, onLeave = {
         previewVr = false

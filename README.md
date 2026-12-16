@@ -4,7 +4,7 @@ Simple Smart TV-style launcher for Android phones. Keypad, gamepad and touch fri
 
 - Home: clock, quick buttons (Wi-Fi toggle, VR, Wallpaper, Update, Settings), then categories stacked downward: **Favourites** (with a + Add button) and **All apps**.
 - **VR mode**: screen split in two. Right = real UI, left = copy of the right. Each eye shows a portrait view by default.
-- **VR settings** (Kodi style): ratio, zoom, width/height fine tune, eye distance (IPD), vertical position.
+- **VR settings** (same list and order as ElenaKodi and Shadow Explorer): eye distance, vertical shift, horizontal shift, UI size, system zoom, system view resize (horizontal both/right/left, vertical both/up/down), left/right eye vertical and horizontal, Reset calibration. Launcher extras (ratio, keypad mapping) are below Reset calibration. A yellow frame of each eye is shown while the VR settings are open, to match your goggles.
 - **Keypad mapping**: assign gamepad/keypad buttons to launcher actions.
 - **VR mirror for other apps (experimental)**: put an app on the right in split-screen, left becomes a copy.
 - Wallpaper: gradients or a photo from an in-app gallery.

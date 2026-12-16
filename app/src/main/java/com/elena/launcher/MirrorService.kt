@@ -51,18 +51,9 @@ class MirrorView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val eyeW = width.toFloat()
         val eyeH = height.toFloat()
         val srcAspect = srcW.toFloat() / srcH.toFloat()
-        var cw = eyeW
-        var ch = cw / srcAspect
-        if (ch > eyeH) {
-            ch = eyeH
-            cw = ch * srcAspect
-        }
-        val s = prefs.vrScale / 100f
-        cw *= s * prefs.vrW / 100f
-        ch *= s * prefs.vrH / 100f
-        val cx = eyeW / 2f + prefs.vrIpd + prefs.vrX
-        val cy = eyeH / 2f + prefs.vrY
-        dst.set(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
+        // Same geometry as the in-app VR view, for the left eye (this overlay covers the left half).
+        val r = VrMath.content(eyeW, eyeH, prefs.vrCfg(true), 0, srcAspect)
+        dst.set(r)
         src.set(srcLeft, 0, srcLeft + srcW, srcH)
         c.drawBitmap(bmp, src, dst, paint)
     }
