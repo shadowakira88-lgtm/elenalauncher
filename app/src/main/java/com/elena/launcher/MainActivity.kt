@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -118,6 +119,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs.get(this)
+        Fonts.init(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val content = FrameLayout(this)
@@ -125,7 +127,7 @@ class MainActivity : Activity() {
         wallpaperView.scaleType = ImageView.ScaleType.CENTER_CROP
         content.addView(wallpaperView, FrameLayout.LayoutParams(MATCH, MATCH))
         val scrim = View(this)
-        scrim.setBackgroundColor(0x77000000)
+        scrim.setBackgroundColor(0x55000000)
         content.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
         host = FrameLayout(this)
         content.addView(host, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -134,7 +136,7 @@ class MainActivity : Activity() {
         toastView.setPadding(dp(16), dp(8), dp(16), dp(8))
         toastView.visibility = View.GONE
         val tbg = GradientDrawable()
-        tbg.setColor(0xEE1A2236.toInt())
+        tbg.setColor(0xF2232325.toInt())
         tbg.cornerRadius = dp(18).toFloat()
         toastView.background = tbg
         val tlp = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
@@ -536,12 +538,21 @@ class MainActivity : Activity() {
         refreshStatus()
     }
 
+    private fun setChipOn(c: LinearLayout?, on: Boolean) {
+        val l = c?.getChildAt(1) as? TextView ?: return
+        l.setCompoundDrawablesRelative(if (on) dotDrawable(this, 6, T.accent) else null, null, null, null)
+        l.compoundDrawablePadding = dp(4)
+        l.setTextColor(if (on) T.text else T.sub)
+        (c.getChildAt(0) as? ImageView)?.setColorFilter(if (on) T.text else T.sub)
+        c.background = focusBg(this, 12, quiet = !on, raised = on)
+    }
+
     private fun refreshStatus() {
         val wifi = wifiOn()
-        homeStatus?.text = "Wi-Fi " + (if (wifi) "ON" else "OFF") + "  •  VR " + (if (prefs.vrOn) "ON" else "OFF")
-        (wifiChip?.getChildAt(1) as? TextView)?.setTextColor(if (wifi) T.accent else T.sub)
-        (vrChip?.getChildAt(1) as? TextView)?.setTextColor(if (prefs.vrOn) T.accent else T.sub)
-        (updateChip?.getChildAt(0) as? TextView)?.text = if (updateInfo != null) "🆕" else "⬆"
+        homeStatus?.text = "Wi-Fi " + (if (wifi) "on" else "off") + " · VR " + (if (prefs.vrOn) "on" else "off")
+        setChipOn(wifiChip, wifi)
+        setChipOn(vrChip, prefs.vrOn)
+        setChipOn(updateChip, updateInfo != null)
     }
 
     // ───────────────────────────── home ─────────────────────────────
@@ -599,24 +610,27 @@ class MainActivity : Activity() {
         return rv
     }
 
-    private fun chip(emoji: String, label: String, action: () -> Unit): LinearLayout {
+    private fun chip(icon: Int, label: String, action: () -> Unit): LinearLayout {
         val c = LinearLayout(this)
         c.orientation = LinearLayout.VERTICAL
         c.gravity = Gravity.CENTER
-        c.background = focusBg(this, 12)
+        c.background = focusBg(this, 12, quiet = true)
         c.isFocusable = true
         c.isClickable = true
-        val e = makeLabel(this, emoji, 17f, T.text, true)
-        e.gravity = Gravity.CENTER
-        val l = makeLabel(this, label, 9f, T.sub)
+        val e = ImageView(this)
+        e.setImageResource(icon)
+        e.setColorFilter(T.sub)
+        c.addView(e, LinearLayout.LayoutParams(dp(20), dp(20)))
+        val l = makeLabel(this, label, 11f, T.sub)
         l.gravity = Gravity.CENTER
         l.maxLines = 1
-        c.addView(e)
-        c.addView(l)
-        val lp = LinearLayout.LayoutParams(0, dp(54), 1f)
-        lp.setMargins(dp(3), 0, dp(3), 0)
+        val llp = LinearLayout.LayoutParams(WRAP, WRAP)
+        llp.topMargin = dp(4)
+        c.addView(l, llp)
+        val lp = LinearLayout.LayoutParams(0, dp(56), 1f)
+        lp.setMargins(dp(2), 0, dp(2), 0)
         c.layoutParams = lp
-        c.zoomOnFocus(1.06f)
+        c.zoomOnFocus(1.03f)
         c.setOnClickListener {
             action()
             refreshStatus()
@@ -627,51 +641,62 @@ class MainActivity : Activity() {
     private fun buildHeader(): View {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(4), dp(4), dp(4), dp(6))
+        col.setPadding(dp(4), dp(4), dp(4), dp(8))
 
         val timeRow = LinearLayout(this)
         timeRow.orientation = LinearLayout.HORIZONTAL
-        timeRow.gravity = Gravity.CENTER_VERTICAL
+        timeRow.gravity = Gravity.BOTTOM
         val clock = TextClock(this)
         clock.format12Hour = "HH:mm"
         clock.format24Hour = "HH:mm"
         clock.setTextColor(T.text)
-        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
-        clock.typeface = android.graphics.Typeface.DEFAULT_BOLD
-        timeRow.addView(clock)
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
+        clock.typeface = Fonts.regular
+        clock.includeFontPadding = false
+        timeRow.addView(clock, LinearLayout.LayoutParams(0, WRAP, 1f))
         val side = LinearLayout(this)
         side.orientation = LinearLayout.VERTICAL
-        side.setPadding(dp(12), 0, 0, 0)
+        side.gravity = Gravity.END
         val date = TextClock(this)
-        date.format12Hour = "EEE, d MMM"
-        date.format24Hour = "EEE, d MMM"
+        date.format12Hour = "EEEE, d MMMM"
+        date.format24Hour = "EEEE, d MMMM"
         date.setTextColor(T.sub)
-        date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        val status = makeLabel(this, "", 10f, T.sub)
+        date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        date.typeface = Fonts.regular
+        date.gravity = Gravity.END
+        val status = makeLabel(this, "", 12f, T.muted)
+        status.typeface = Typeface.MONOSPACE
+        status.gravity = Gravity.END
         homeStatus = status
         side.addView(date)
         side.addView(status)
-        timeRow.addView(side)
+        timeRow.addView(side, LinearLayout.LayoutParams(WRAP, WRAP))
         col.addView(timeRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val chips = LinearLayout(this)
         chips.orientation = LinearLayout.HORIZONTAL
-        val w = chip("📶", "Wi-Fi") { toggleWifi() }
+        chips.setPadding(dp(2), dp(4), dp(2), dp(4))
+        val barBg = GradientDrawable()
+        barBg.setColor(T.card)
+        barBg.cornerRadius = dp(16).toFloat()
+        barBg.setStroke(1, T.hair)
+        chips.background = barBg
+        val w = chip(R.drawable.ic_wifi, "Wi-Fi") { toggleWifi() }
         wifiChip = w
         chips.addView(w)
-        val v = chip("👓", "VR") {
+        val v = chip(R.drawable.ic_vr, "VR") {
             prefs.vrOn = !prefs.vrOn
             applyVr()
         }
         vrChip = v
         chips.addView(v)
-        chips.addView(chip("🖼", "Wallpaper") { push(wallpaperScreen()) })
-        val u = chip("⬆", "Update") { push(updateScreen()) }
+        chips.addView(chip(R.drawable.ic_image, "Wallpaper") { push(wallpaperScreen()) })
+        val u = chip(R.drawable.ic_download, "Update") { push(updateScreen()) }
         updateChip = u
         chips.addView(u)
-        chips.addView(chip("⚙", "Settings") { push(settingsScreen()) })
+        chips.addView(chip(R.drawable.ic_sliders, "Settings") { push(settingsScreen()) })
         val clp = LinearLayout.LayoutParams(MATCH, WRAP)
-        clp.topMargin = dp(8)
+        clp.topMargin = dp(16)
         col.addView(chips, clp)
         refreshStatus()
         return col
@@ -694,11 +719,13 @@ class MainActivity : Activity() {
                     val row = LinearLayout(this@MainActivity)
                     row.orientation = LinearLayout.HORIZONTAL
                     row.gravity = Gravity.CENTER_VERTICAL
-                    row.setPadding(dp(6), dp(10), dp(2), dp(4))
-                    val title = makeLabel(this@MainActivity, "", 16f, T.text, true)
+                    row.setPadding(dp(4), dp(24), dp(2), dp(8))
+                    val title = makeLabel(this@MainActivity, "", 13f, T.sub, true)
                     row.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
-                    val add = makeButton(this@MainActivity, "+ Add", 13f) { push(favPickerScreen()) }
-                    add.setPadding(dp(12), dp(6), dp(12), dp(6))
+                    val add = makeButton(this@MainActivity, "Add", 13f) { push(favPickerScreen()) }
+                    add.setPadding(dp(8), dp(4), dp(12), dp(4))
+                    add.setCompoundDrawablesRelative(tintedIcon(this@MainActivity, R.drawable.ic_plus, 16, T.text), null, null, null)
+                    add.compoundDrawablePadding = dp(4)
                     row.addView(add)
                     VH(row, title, add, null)
                 }
@@ -709,18 +736,18 @@ class MainActivity : Activity() {
                     box.isFocusable = true
                     box.isClickable = true
                     box.isLongClickable = true
-                    box.background = focusBg(this@MainActivity, 14)
+                    box.background = focusBg(this@MainActivity, 12, quiet = true)
                     box.setPadding(dp(4), dp(6), dp(4), dp(6))
                     val icon = ImageView(this@MainActivity)
                     box.addView(icon, LinearLayout.LayoutParams(dp(48), dp(48)))
-                    val label = makeLabel(this@MainActivity, "", 11f)
+                    val label = makeLabel(this@MainActivity, "", 12f)
                     label.gravity = Gravity.CENTER
                     label.maxLines = 2
                     label.ellipsize = android.text.TextUtils.TruncateAt.END
                     val llp = LinearLayout.LayoutParams(MATCH, WRAP)
-                    llp.topMargin = dp(4)
+                    llp.topMargin = dp(8)
                     box.addView(label, llp)
-                    box.zoomOnFocus(1.05f)
+                    box.zoomOnFocus(1.03f)
                     VH(box, label, null, icon)
                 }
                 else -> {
@@ -742,11 +769,16 @@ class MainActivity : Activity() {
                 }
                 2 -> {
                     val app = r.app!!
-                    val lp = RecyclerView.LayoutParams(MATCH, dp(100))
-                    lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+                    val lp = RecyclerView.LayoutParams(MATCH, dp(104))
+                    lp.setMargins(dp(2), dp(2), dp(2), dp(2))
                     h.v.layoutParams = lp
                     h.icon?.setImageDrawable(app.icon)
-                    h.t?.text = (if (r.title == "all" && isFav(app.pkg)) "★ " else "") + app.label
+                    h.t?.text = app.label
+                    h.t?.setCompoundDrawablesRelative(
+                        if (r.title == "all" && isFav(app.pkg)) dotDrawable(this@MainActivity, 5, T.muted) else null,
+                        null, null, null
+                    )
+                    h.t?.compoundDrawablePadding = dp(6)
                     h.v.tag = app
                     h.v.setOnClickListener { launchApp(app) }
                     h.v.setOnLongClickListener {
@@ -830,11 +862,11 @@ class MainActivity : Activity() {
         t.maxLines = 1
         t.ellipsize = android.text.TextUtils.TruncateAt.END
         r.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
-        val v = lbl(if (isFav(a.pkg)) "★ Added" else "Add", 13f, T.accent)
+        val v = lbl(if (isFav(a.pkg)) "Added" else "Add", 13f, T.accent)
         r.addView(v)
         r.setOnClickListener {
             toggleFav(a.pkg)
-            v.text = if (isFav(a.pkg)) "★ Added" else "Add"
+            v.text = if (isFav(a.pkg)) "Added" else "Add"
         }
         return r
     }
@@ -1175,7 +1207,8 @@ class MainActivity : Activity() {
         intArrayOf(0xFF3A1C71.toInt(), 0xFFD76D77.toInt(), 0xFFFFAF7B.toInt()),
         intArrayOf(0xFF0F2027.toInt(), 0xFF2C5364.toInt()),
         intArrayOf(0xFF41295A.toInt(), 0xFF2F0743.toInt()),
-        intArrayOf(0xFF111111.toInt(), 0xFF2B2B2B.toInt())
+        intArrayOf(0xFF111111.toInt(), 0xFF2B2B2B.toInt()),
+        intArrayOf(0xFF17181C.toInt(), 0xFF0F0F10.toInt())
     )
 
     private fun presetDrawable(i: Int): GradientDrawable =

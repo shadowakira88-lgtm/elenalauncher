@@ -10,26 +10,43 @@ import android.view.View
 import android.widget.TextView
 
 object T {
-    val bg = 0xFF0B1020.toInt()
-    val card = 0xCC1A2236.toInt()
-    val cardFocus = 0xFF2D4170.toInt()
-    val accent = 0xFF4FD1C5.toInt()
-    val text = 0xFFEAF0FF.toInt()
-    val sub = 0xFFA9B6D8.toInt()
+    val bg = 0xFF0F0F10.toInt()
+    val card = 0xCC19191B.toInt()
+    val cardFocus = 0xFF232325.toInt()
+    val hair = 0x14EDEDED
+    val accent = 0xFFF2B552.toInt()
+    val text = 0xFFEDEDED.toInt()
+    val sub = 0xFFA1A1A6.toInt()
+    val muted = 0xFF85858B.toInt()
+}
+
+object Fonts {
+    var regular: Typeface = Typeface.DEFAULT
+    var medium: Typeface = Typeface.DEFAULT_BOLD
+    fun init(ctx: Context) {
+        regular = androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.inter_regular) ?: Typeface.DEFAULT
+        medium = androidx.core.content.res.ResourcesCompat.getFont(ctx, R.font.inter_medium) ?: Typeface.DEFAULT_BOLD
+    }
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
-fun focusBg(ctx: Context, radiusDp: Int = 14): StateListDrawable {
-    fun shape(fill: Int, strokeW: Int): GradientDrawable = GradientDrawable().apply {
+/** quiet = no fill or outline until focused (app tiles). */
+fun focusBg(ctx: Context, radiusDp: Int = 12, quiet: Boolean = false, raised: Boolean = false): StateListDrawable {
+    fun shape(fill: Int, strokeW: Int, stroke: Int): GradientDrawable = GradientDrawable().apply {
         setColor(fill)
         cornerRadius = ctx.dp(radiusDp).toFloat()
-        if (strokeW > 0) setStroke(ctx.dp(strokeW), T.accent)
+        if (strokeW > 0) setStroke(strokeW, stroke)
+    }
+    val idle = when {
+        quiet -> shape(0x00000000, 0, 0)
+        raised -> shape(T.cardFocus, 1, T.hair)
+        else -> shape(T.card, 1, T.hair)
     }
     return StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), shape(T.cardFocus, 3))
-        addState(intArrayOf(android.R.attr.state_pressed), shape(T.cardFocus, 2))
-        addState(intArrayOf(), shape(T.card, 0))
+        addState(intArrayOf(android.R.attr.state_focused), shape(T.cardFocus, ctx.dp(2), T.accent))
+        addState(intArrayOf(android.R.attr.state_pressed), shape(T.cardFocus, 1, T.hair))
+        addState(intArrayOf(), idle)
     }
 }
 
@@ -38,7 +55,7 @@ fun makeLabel(ctx: Context, text: String, sp: Float, color: Int = T.text, bold: 
     tv.text = text
     tv.setTextColor(color)
     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-    if (bold) tv.typeface = Typeface.DEFAULT_BOLD
+    tv.typeface = if (bold) Fonts.medium else Fonts.regular
     return tv
 }
 
@@ -53,8 +70,23 @@ fun makeButton(ctx: Context, text: String, sp: Float = 15f, onClick: () -> Unit)
     return b
 }
 
+fun tintedIcon(ctx: Context, res: Int, sizeDp: Int, color: Int): android.graphics.drawable.Drawable {
+    val d = androidx.core.content.ContextCompat.getDrawable(ctx, res)!!.mutate()
+    d.setBounds(0, 0, ctx.dp(sizeDp), ctx.dp(sizeDp))
+    androidx.core.graphics.drawable.DrawableCompat.setTint(d, color)
+    return d
+}
+
+fun dotDrawable(ctx: Context, sizeDp: Int, color: Int): android.graphics.drawable.Drawable =
+    GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+        setSize(ctx.dp(sizeDp), ctx.dp(sizeDp))
+        setBounds(0, 0, ctx.dp(sizeDp), ctx.dp(sizeDp))
+    }
+
 /** Besarkan sedikit paparan apabila difokus (untuk keypad / gamepad). */
-fun View.zoomOnFocus(amount: Float = 1.05f) {
+fun View.zoomOnFocus(amount: Float = 1.03f) {
     val old = onFocusChangeListener
     setOnFocusChangeListener { v, f ->
         val s = if (f) amount else 1f

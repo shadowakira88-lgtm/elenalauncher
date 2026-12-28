@@ -98,7 +98,7 @@ class Prefs private constructor(ctx: Context) {
         set(v) { sp.edit().putInt("wallMode", v).apply() }
 
     var wallPreset: Int
-        get() = sp.getInt("wallPreset", 0)
+        get() = sp.getInt("wallPreset", 6)
         set(v) { sp.edit().putInt("wallPreset", v).apply() }
 
     var forceLandscape: Boolean
